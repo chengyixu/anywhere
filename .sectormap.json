@@ -1,0 +1,46 @@
+{
+  "label": "Anywhere · shared agent context and runtime access",
+  "purpose": "One cloud authority for cross-device project recall, hosted Pi conversation, native runtime access and social channels.",
+  "lang": "ts",
+  "git_root": ".",
+  "src_base": "",
+  "test_base": "tests",
+  "import_prefix": "",
+  "resolve": "ts_pkg",
+  "catalog_project": "anywhere",
+  "deploy_symlinks": false,
+  "sectors": [
+    { "id": "contracts", "root": "src/contracts" },
+    { "id": "domain", "root": "src/domain" },
+    { "id": "application", "root": "src/application" },
+    { "id": "persistence", "root": "src/infrastructure/postgres" },
+    { "id": "archive", "root": "src/infrastructure/magpie" },
+    { "id": "attachments", "root": "src/infrastructure/attachments" },
+    { "id": "agent", "root": "src/infrastructure/pi" },
+    { "id": "embeddings", "root": "src/infrastructure/embeddings" },
+    { "id": "runtime", "root": "src/infrastructure/runtime" },
+    { "id": "channel-state", "root": "src/infrastructure/channel-state" },
+    { "id": "channels", "root": "src/channels" },
+    { "id": "http", "root": "src/interfaces" },
+    { "id": "client", "root": "src/client" },
+    { "id": "cli", "root": "src/cli" },
+    { "id": "web", "root": "web/src" },
+    { "id": "ios-core", "root": "ios/Sources" },
+    { "id": "ios-app", "root": "ios/App" }
+  ],
+  "behavior": [
+    ["Schema\\.parse|safeParse", "canonical wire validation at every untrusted boundary"],
+    ["requireProject|projectThread|authorizeSocial", "owner/project and sender grants before context or execution"],
+    ["gatewaySessionId|MAGPIE_SESSION_HEADER", "central Magpie evidence binding; native session ownership preserved"],
+    ["FOR UPDATE|advisory|fingerprint", "transactional identity, cursor and run coordination"],
+    ["unknown|UNKNOWN", "ambiguous execution/delivery is not silently repeated"],
+    ["createAgentSession", "hosted Pi is the conversational agent"],
+    ["encrypt|Keychain|AES", "protected credential references and encrypted stored transport state"]
+  ],
+  "boundaries_global": [
+    "Zod contracts generate JSON Schema/OpenAPI and native Swift DTOs; clients do not own copied schemas.",
+    "Magpie owns conversational inference and shared provider configuration; archive evidence stays central.",
+    "PostgreSQL integration tests run against an isolated localhost test database.",
+    "No Android scope and no simulator runtime downloads."
+  ]
+}

@@ -1,0 +1,9 @@
+.build/
+.derivedData/
+.verify-derivedData/
+*.log
+*.xcresult/
+.ui-results/
+.native-launch.png
+Anywhere.xcodeproj/
+__pycache__/

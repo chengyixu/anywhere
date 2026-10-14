@@ -1,0 +1,1794 @@
+{
+  "AttachmentInput": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "threadId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240
+      },
+      "mimeType": {
+        "type": "string",
+        "enum": [
+          "text/plain",
+          "text/markdown",
+          "application/json",
+          "application/pdf",
+          "image/png",
+          "image/jpeg",
+          "audio/mpeg",
+          "audio/mp4",
+          "audio/wav",
+          "audio/ogg"
+        ]
+      }
+    },
+    "required": [
+      "projectId",
+      "threadId",
+      "name",
+      "mimeType"
+    ],
+    "additionalProperties": false
+  },
+  "Attachment": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "threadId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240
+      },
+      "mimeType": {
+        "type": "string",
+        "enum": [
+          "text/plain",
+          "text/markdown",
+          "application/json",
+          "application/pdf",
+          "image/png",
+          "image/jpeg",
+          "audio/mpeg",
+          "audio/mp4",
+          "audio/wav",
+          "audio/ogg"
+        ]
+      },
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "ownerId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "size": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "sha256": {
+        "type": "string"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+      },
+      "text": {
+        "type": "string"
+      },
+      "extraction": {
+        "type": "string",
+        "enum": [
+          "text",
+          "unsupported"
+        ]
+      }
+    },
+    "required": [
+      "projectId",
+      "threadId",
+      "name",
+      "mimeType",
+      "id",
+      "ownerId",
+      "size",
+      "sha256",
+      "createdAt",
+      "extraction"
+    ],
+    "additionalProperties": false
+  },
+  "SocialStatus": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "connectionId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "platform": {
+        "type": "string",
+        "enum": [
+          "telegram",
+          "wechat"
+        ]
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "disabled",
+          "connecting",
+          "ready",
+          "degraded",
+          "reconnect_required"
+        ]
+      },
+      "capabilities": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "accountId": {
+        "type": "string"
+      },
+      "lastEventAt": {
+        "type": "number"
+      },
+      "code": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "connectionId",
+      "platform",
+      "state",
+      "capabilities"
+    ],
+    "additionalProperties": false
+  },
+  "WeChatLogin": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "loginId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "wait",
+          "scaned",
+          "confirmed",
+          "expired",
+          "scaned_but_redirect",
+          "need_verifycode",
+          "verify_code_blocked",
+          "binded_redirect"
+        ]
+      },
+      "qrcodeUrl": {
+        "type": "string"
+      },
+      "credentialRef": {
+        "type": "string"
+      },
+      "accountId": {
+        "type": "string"
+      },
+      "baseUrl": {
+        "type": "string"
+      },
+      "scannerId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "loginId",
+      "status"
+    ],
+    "additionalProperties": false
+  },
+  "WeChatPoll": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "loginId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "verifyCode": {
+        "type": "string",
+        "pattern": "^\\d{1,12}$"
+      }
+    },
+    "required": [
+      "loginId"
+    ],
+    "additionalProperties": false
+  },
+  "ResourceUpdate": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "patch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "parentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "capabilities": {
+            "maxItems": 40,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "revision": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "patch",
+      "revision"
+    ],
+    "additionalProperties": false
+  },
+  "RuntimeTask": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "runId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "targetId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "input": {
+        "type": "string"
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "work",
+          "attach"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "runId",
+      "targetId",
+      "input",
+      "mode"
+    ],
+    "additionalProperties": false
+  },
+  "RuntimeResult": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "state": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "failed",
+          "unknown"
+        ]
+      },
+      "output": {
+        "type": "string"
+      },
+      "error": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "state",
+      "output"
+    ],
+    "additionalProperties": false
+  },
+  "CursorAck": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "consumer": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "through": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "projectId",
+      "consumer",
+      "through"
+    ],
+    "additionalProperties": false
+  },
+  "CursorResult": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "cursor"
+    ],
+    "additionalProperties": false
+  },
+  "ArchiveSyncResult": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "imported": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "bindings": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "errors": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "imported",
+      "bindings",
+      "errors"
+    ],
+    "additionalProperties": false
+  },
+  "Ok": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean",
+        "const": true
+      }
+    },
+    "required": [
+      "ok"
+    ],
+    "additionalProperties": false
+  },
+  "TokenInput": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "subjectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "projectIds": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "label": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160
+      }
+    },
+    "required": [
+      "subjectId",
+      "projectIds",
+      "label"
+    ],
+    "additionalProperties": false
+  },
+  "TokenResponse": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "token": {
+        "type": "string",
+        "minLength": 32
+      }
+    },
+    "required": [
+      "id",
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "ResourceInput": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "project",
+          "thread",
+          "device",
+          "source",
+          "workspace",
+          "social",
+          "deployment"
+        ]
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160
+      },
+      "parentId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "enabled": {
+        "default": true,
+        "type": "boolean"
+      },
+      "config": {
+        "default": {},
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      },
+      "capabilities": {
+        "default": [],
+        "maxItems": 40,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      }
+    },
+    "required": [
+      "kind",
+      "name",
+      "enabled",
+      "config",
+      "capabilities"
+    ],
+    "additionalProperties": false
+  },
+  "ResourcePatch": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160
+      },
+      "parentId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "enabled": {
+        "type": "boolean"
+      },
+      "config": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      },
+      "capabilities": {
+        "maxItems": 40,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      }
+    },
+    "additionalProperties": false
+  },
+  "Resource": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "project",
+          "thread",
+          "device",
+          "source",
+          "workspace",
+          "social",
+          "deployment"
+        ]
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160
+      },
+      "parentId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "enabled": {
+        "default": true,
+        "type": "boolean"
+      },
+      "config": {
+        "default": {},
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      },
+      "capabilities": {
+        "default": [],
+        "maxItems": 40,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "ownerId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "revision": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+      }
+    },
+    "required": [
+      "kind",
+      "name",
+      "enabled",
+      "config",
+      "capabilities",
+      "id",
+      "ownerId",
+      "revision",
+      "createdAt",
+      "updatedAt"
+    ],
+    "additionalProperties": false
+  },
+  "Principal": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "ownerId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "subjectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "admin": {
+        "type": "boolean"
+      },
+      "projectIds": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "grantId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      }
+    },
+    "required": [
+      "ownerId",
+      "subjectId",
+      "admin",
+      "projectIds"
+    ],
+    "additionalProperties": false
+  },
+  "SessionBindingInput": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "sourceId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "threadId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "agent": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "nativeSessionId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      }
+    },
+    "required": [
+      "sourceId",
+      "projectId",
+      "threadId",
+      "agent",
+      "nativeSessionId"
+    ],
+    "additionalProperties": false
+  },
+  "SessionBinding": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "sourceId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "threadId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "agent": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "nativeSessionId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "ownerId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "gatewaySessionId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+      }
+    },
+    "required": [
+      "sourceId",
+      "projectId",
+      "threadId",
+      "agent",
+      "nativeSessionId",
+      "id",
+      "ownerId",
+      "gatewaySessionId",
+      "createdAt"
+    ],
+    "additionalProperties": false
+  },
+  "ContextItem": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "ownerId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "threadId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "sourceId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "nativeSessionId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "archiveId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "role": {
+        "type": "string",
+        "enum": [
+          "user",
+          "assistant",
+          "tool",
+          "system"
+        ]
+      },
+      "text": {
+        "type": "string"
+      },
+      "occurredAt": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+      },
+      "sequence": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "cut": {
+        "type": "boolean"
+      },
+      "metadata": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      }
+    },
+    "required": [
+      "id",
+      "ownerId",
+      "projectId",
+      "threadId",
+      "sourceId",
+      "nativeSessionId",
+      "archiveId",
+      "role",
+      "text",
+      "occurredAt",
+      "sequence",
+      "cut",
+      "metadata"
+    ],
+    "additionalProperties": false
+  },
+  "ContextPage": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "ownerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "projectId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "threadId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "sourceId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "nativeSessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "archiveId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "user",
+                "assistant",
+                "tool",
+                "system"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "occurredAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "cut": {
+              "type": "boolean"
+            },
+            "metadata": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            }
+          },
+          "required": [
+            "id",
+            "ownerId",
+            "projectId",
+            "threadId",
+            "sourceId",
+            "nativeSessionId",
+            "archiveId",
+            "role",
+            "text",
+            "occurredAt",
+            "sequence",
+            "cut",
+            "metadata"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "cursor": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "hasMore": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "items",
+      "cursor",
+      "hasMore"
+    ],
+    "additionalProperties": false
+  },
+  "SearchQuery": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4000
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "limit": {
+        "default": 12,
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "mode": {
+        "default": "hybrid",
+        "type": "string",
+        "enum": [
+          "lexical",
+          "semantic",
+          "hybrid"
+        ]
+      }
+    },
+    "required": [
+      "query",
+      "limit",
+      "mode"
+    ],
+    "additionalProperties": false
+  },
+  "SearchHit": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "item": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "ownerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "nativeSessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "archiveId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant",
+              "tool",
+              "system"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cut": {
+            "type": "boolean"
+          },
+          "metadata": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "id",
+          "ownerId",
+          "projectId",
+          "threadId",
+          "sourceId",
+          "nativeSessionId",
+          "archiveId",
+          "role",
+          "text",
+          "occurredAt",
+          "sequence",
+          "cut",
+          "metadata"
+        ],
+        "additionalProperties": false
+      },
+      "score": {
+        "type": "number"
+      },
+      "methods": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "item",
+      "score",
+      "methods"
+    ],
+    "additionalProperties": false
+  },
+  "SearchResult": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "hits": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "item": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "ownerId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "projectId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "threadId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "sourceId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "nativeSessionId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "archiveId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "assistant",
+                    "tool",
+                    "system"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                },
+                "occurredAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                "sequence": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "cut": {
+                  "type": "boolean"
+                },
+                "metadata": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                }
+              },
+              "required": [
+                "id",
+                "ownerId",
+                "projectId",
+                "threadId",
+                "sourceId",
+                "nativeSessionId",
+                "archiveId",
+                "role",
+                "text",
+                "occurredAt",
+                "sequence",
+                "cut",
+                "metadata"
+              ],
+              "additionalProperties": false
+            },
+            "score": {
+              "type": "number"
+            },
+            "methods": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "item",
+            "score",
+            "methods"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "semantic": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "unavailable",
+          "not_requested"
+        ]
+      },
+      "notice": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "hits",
+      "semantic"
+    ],
+    "additionalProperties": false
+  },
+  "RunInput": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "threadId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "input": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100000
+      },
+      "requestId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "mode": {
+        "default": "discuss",
+        "type": "string",
+        "enum": [
+          "discuss",
+          "work",
+          "attach"
+        ]
+      },
+      "targetId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "attachmentIds": {
+        "maxItems": 8,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "required": [
+      "projectId",
+      "threadId",
+      "input",
+      "requestId",
+      "mode"
+    ],
+    "additionalProperties": false
+  },
+  "Run": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "ownerId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "threadId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "requestId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "input": {
+        "type": "string"
+      },
+      "output": {
+        "type": "string"
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "discuss",
+          "work",
+          "attach"
+        ]
+      },
+      "targetId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "attachmentIds": {
+        "maxItems": 8,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "completed",
+          "failed",
+          "cancelled",
+          "unknown"
+        ]
+      },
+      "error": {
+        "type": "string"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+      }
+    },
+    "required": [
+      "id",
+      "ownerId",
+      "projectId",
+      "threadId",
+      "requestId",
+      "input",
+      "output",
+      "mode",
+      "state",
+      "createdAt",
+      "updatedAt"
+    ],
+    "additionalProperties": false
+  },
+  "ArchivePart": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "role": {
+        "type": "string",
+        "enum": [
+          "user",
+          "assistant",
+          "tool",
+          "system"
+        ]
+      },
+      "text": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "cut": {
+        "type": "number"
+      }
+    },
+    "required": [
+      "role",
+      "text"
+    ],
+    "additionalProperties": false
+  },
+  "ArchiveExchange": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "archiveId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "agent": {
+        "type": "string",
+        "minLength": 1
+      },
+      "sessionId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "occurredAt": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+      },
+      "input": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "role": {
+              "type": "string",
+              "enum": [
+                "user",
+                "assistant",
+                "tool",
+                "system"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "cut": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "role",
+            "text"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "output": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "role": {
+              "type": "string",
+              "enum": [
+                "user",
+                "assistant",
+                "tool",
+                "system"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "cut": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "role",
+            "text"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "cut": {
+        "type": "boolean"
+      },
+      "metadata": {
+        "default": {},
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      }
+    },
+    "required": [
+      "archiveId",
+      "agent",
+      "sessionId",
+      "occurredAt",
+      "input",
+      "output",
+      "cut",
+      "metadata"
+    ],
+    "additionalProperties": false
+  },
+  "SocialInput": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "connectionId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "platform": {
+        "type": "string",
+        "enum": [
+          "telegram",
+          "wechat"
+        ]
+      },
+      "eventId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "messageId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "senderId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "chatId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "topicId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "topicKind": {
+        "type": "string"
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100000
+      },
+      "occurredAt": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+      },
+      "replyState": {
+        "default": {},
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      }
+    },
+    "required": [
+      "connectionId",
+      "platform",
+      "eventId",
+      "messageId",
+      "senderId",
+      "chatId",
+      "text",
+      "occurredAt",
+      "replyState"
+    ],
+    "additionalProperties": false
+  },
+  "SocialBindingInput": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "connectionId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "senderId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "chatId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "topicId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "topicKind": {
+        "type": "string"
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "threadId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      }
+    },
+    "required": [
+      "connectionId",
+      "senderId",
+      "chatId",
+      "projectId",
+      "threadId"
+    ],
+    "additionalProperties": false
+  },
+  "ApiError": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "error": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "error"
+    ],
+    "additionalProperties": false
+  },
+  "Health": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "degraded"
+        ]
+      },
+      "version": {
+        "type": "string"
+      },
+      "database": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "unavailable"
+        ]
+      },
+      "agent": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "unconfigured"
+        ]
+      },
+      "archive": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "unconfigured"
+        ]
+      },
+      "embeddings": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "unconfigured"
+        ]
+      }
+    },
+    "required": [
+      "status",
+      "version",
+      "database",
+      "agent",
+      "archive",
+      "embeddings"
+    ],
+    "additionalProperties": false
+  }
+}

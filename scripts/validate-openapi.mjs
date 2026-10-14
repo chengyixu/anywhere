@@ -1,0 +1,5 @@
+import {readFile}from'node:fs/promises';import{fileURLToPath}from'node:url';
+const root=fileURLToPath(new URL('..',import.meta.url));const doc=JSON.parse(await readFile(`${root}/contracts/openapi.json`,'utf8'));
+const errors=[];function visit(value){if(!value||typeof value!=='object')return;if(typeof value.$ref==='string'&&value.$ref.startsWith('#/components/schemas/')){const name=value.$ref.split('/').at(-1);if(!doc.components.schemas[name])errors.push(`Unresolved schema ${name}`);}for(const child of Object.values(value))if(Array.isArray(child))child.forEach(visit);else visit(child);}visit(doc);
+for(const[path,item]of Object.entries(doc.paths))for(const match of path.matchAll(/\{([^}]+)\}/g)){if(!(item.parameters??[]).some(p=>p.in==='path'&&p.name===match[1]&&p.required))errors.push(`Missing required parameter ${match[1]} in ${path}`);}
+if(errors.length){console.error(errors.join('\n'));process.exitCode=1;}else console.log(`OpenAPI references resolved for ${Object.keys(doc.paths).length} paths.`);

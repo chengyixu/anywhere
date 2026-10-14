@@ -1,0 +1,3 @@
+# Native app sector
+
+SwiftUI screens compose AnywhereCore models/use cases, generated contracts and Keychain connection state. Projects/thread chat, explicit runtime selection, context search/provenance and registry configuration use the real API. The composer opens native Files, displays removable retained attachment references and extraction availability, and disables sending during import/upload. A message must accompany attachments. Speech/AVFoundation captures only on explicit dictation and leaves editable text before send. No simulator runtime downloads. Do not claim local unsigned compilation proves signed account interaction.

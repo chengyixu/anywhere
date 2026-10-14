@@ -1,0 +1,18 @@
+project: anywhere
+bugs:
+  - id: ANYWHERE-PATCH-DEFAULTS
+    user_visible_symptom: Renaming a resource reset its configuration and re-enabled it.
+    guard: src/contracts/contracts.test.ts
+    observable_signal: A name-only PATCH leaves config, enabled and capabilities unchanged.
+  - id: ANYWHERE-ARCHIVE-OBSERVATION
+    user_visible_symptom: Repeating archive sync rejected unchanged evidence because the observation time changed.
+    guard: tests/core-archive-replay.test.ts
+    observable_signal: The second import returns zero without an ARCHIVE_CONFLICT.
+  - id: ANYWHERE-SENDER-UNBOUND
+    user_visible_symptom: A social sender without approval could retrieve shared project context.
+    guard: tests/core-store.test.ts
+    observable_signal: Unbound intake returns SOCIAL_UNBOUND before a run is created.
+  - id: ANYWHERE-LEASE-FENCE
+    user_visible_symptom: Two receivers advanced one platform account cursor independently.
+    guard: tests/channel-state.test.ts
+    observable_signal: A stale holder cannot commit a checkpoint.

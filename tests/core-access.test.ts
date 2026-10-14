@@ -1,0 +1,6 @@
+import test from 'node:test';import assert from 'node:assert/strict';import{randomUUID}from'node:crypto';import{Pool}from'pg';
+import{PostgresStore,migrate}from'../src/infrastructure/postgres/store.js';import type{Principal,ResourceInput}from'../src/contracts/index.js';
+const url=process.env.ANYWHERE_TEST_DATABASE_URL;assert.ok(url,'test DB required');
+const p:Principal={ownerId:'o',subjectId:'admin',admin:true,projectIds:[]};const input=(kind:ResourceInput['kind'],name:string,parentId?:string):ResourceInput=>({kind,name,...(parentId?{parentId}:{}),enabled:true,config:{},capabilities:[]});
+test('queued work in a disabled project is not claimed for execution',async()=>{
+const pool=new Pool({connectionString:url});const schema=`access_${randomUUID().replaceAll('-','')}`;try{await migrate(pool,{schema});const s=new PostgresStore(pool,{schema});const project=await s.createResource(p,input('project','Project'));const t=await s.createResource(p,input('thread','Thread',project.id));await s.createRun(p,{projectId:project.id,threadId:t.id,requestId:'blocked',input:'do something',mode:'discuss'});await s.updateResource(p,project.id,{enabled:false},project.revision);assert.equal(await s.claimRun(),null);}finally{await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);await pool.end();}});

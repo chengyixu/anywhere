@@ -1,0 +1,221 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { Pool } from 'pg';
+import type { ArchiveExchange, Principal, Resource, ResourceInput, RunInput } from '../src/contracts/index.js';
+import { AppError } from '../src/domain/ports.js';
+
+// This suite deliberately fails if a local isolated database was not supplied.
+const databaseUrl = process.env.ANYWHERE_TEST_DATABASE_URL;
+assert.ok(databaseUrl, 'ANYWHERE_TEST_DATABASE_URL is required; integration tests never silently skip');
+const parsed = new URL(databaseUrl);
+assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname), 'Core tests require an isolated local PostgreSQL');
+assert.match(parsed.pathname, /test/, 'Core tests require a test database');
+const pool = new Pool({ connectionString: databaseUrl });
+const schema = `core_test_${randomUUID().replaceAll('-', '')}`;
+const core = await import('../src/infrastructure/postgres/store.js').catch(() => null);
+const migration = await import('../src/infrastructure/postgres/migrations.js').catch(() => null);
+let store: import('../src/domain/ports.js').Store & { bootstrapToken(principal: Principal, hash: string, label: string): Promise<string> };
+const admin: Principal = { ownerId: 'owner-a', subjectId: 'admin-a', admin: true, projectIds: [] };
+const outsider: Principal = { ownerId: 'owner-b', subjectId: 'admin-b', admin: true, projectIds: [] };
+let project: Resource;
+let thread: Resource;
+let source: Resource;
+let restricted: Principal;
+const input = (kind: ResourceInput['kind'], name: string, extra: Partial<ResourceInput> = {}): ResourceInput => ({ kind, name, enabled: true, config: {}, capabilities: [], ...extra });
+const error = (code: string) => (e: unknown) => e instanceof AppError && e.code === code;
+
+before(async () => {
+  if (!core || !migration) return;
+  await migration.migrate(pool, { schema });
+  store = new core.PostgresStore(pool, { schema });
+  project = await store.createResource(admin, input('project', 'Recall project'));
+  thread = await store.createResource(admin, input('thread', 'Phone ideas', { parentId: project.id }));
+  source = await store.createResource(admin, input('source', 'Native Pi', { capabilities: ['context.capture', 'runtime.prompt', 'terminal.attach'], config: { nativeTargetId: 'w1:p1', projectId: project.id } }));
+  restricted = { ownerId: admin.ownerId, subjectId: source.id, admin: false, projectIds: [project.id] };
+});
+after(async () => { await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); await pool.end(); });
+
+test('core persistence is implemented at the canonical Store boundary', () => {
+  assert.ok(core?.PostgresStore, 'PostgresStore must be implemented');
+  assert.ok(migration?.migrate, 'migrate(pool) must be implemented');
+});
+
+test('tokens require explicit bootstrap, retain scopes, and revoke immediately', async () => {
+  assert.ok(store, 'Store implementation is required');
+  assert.equal(await store.authenticate('absent'), null);
+  const hash = 'a'.repeat(64);
+  const id = await store.bootstrapToken(restricted, hash, 'native token');
+  assert.deepEqual(await store.authenticate(hash), {...restricted,grantId:id});
+  await assert.rejects(store.issueToken(restricted, 'b'.repeat(64), 'escalation'), error('FORBIDDEN'));
+  await store.revokeToken(admin, id);
+  assert.equal(await store.authenticate(hash), null);
+});
+
+test('resources hide other owners, enforce parent consistency and reject secret config', async () => {
+  assert.ok(store, 'Store implementation is required');
+  await assert.rejects(store.getResource(outsider, project.id), error('NOT_FOUND'));
+  await assert.rejects(store.createResource(admin, input('thread', 'orphan')), error('INVALID_PARENT'));
+  const foreign = await store.createResource(outsider, input('project', 'Other owner'));
+  await assert.rejects(store.createResource(admin, input('thread', 'cross owner', { parentId: foreign.id })), error('NOT_FOUND'));
+  await assert.rejects(store.createResource(admin, input('social', 'secret', { config: { nested: { botToken: 'must-not-persist' } } })), error('SECRET_CONFIG'));
+  assert.equal((await store.getResource(restricted, thread.id)).name, 'Phone ideas');
+  assert.ok((await store.listResources(restricted)).every(r => r.ownerId === admin.ownerId));
+});
+
+test('resource revision compare-and-swap permits one concurrent writer', async () => {
+  assert.ok(store, 'Store implementation is required');
+  const r = await store.createResource(admin, input('device', 'Original'));
+  const attempts = await Promise.allSettled([
+    store.updateResource(admin, r.id, { name: 'First' }, 1),
+    store.updateResource(admin, r.id, { name: 'Second' }, 1),
+  ]);
+  assert.equal(attempts.filter(x => x.status === 'fulfilled').length, 1);
+  const loser = attempts.find(x => x.status === 'rejected');
+  assert.ok(loser?.status === 'rejected' && error('REVISION_CONFLICT')(loser.reason));
+  assert.equal((await store.getResource(admin, r.id)).revision, 2);
+});
+
+test('bindings preserve native identity and generate opaque collision-free gateway IDs', async () => {
+  assert.ok(store, 'Store implementation is required');
+  const bindingInput = { sourceId: source.id, projectId: project.id, threadId: thread.id, agent: 'pi', nativeSessionId: 'same-native-session' };
+  const one = await store.createBinding(restricted, bindingInput);
+  const repeated = await store.createBinding(restricted, bindingInput);
+  assert.equal(one.id, repeated.id);
+  assert.notEqual(one.gatewaySessionId, bindingInput.nativeSessionId);
+  assert.equal((await store.getBindingByGateway('pi', one.gatewaySessionId))?.ownerId, admin.ownerId);
+  const source2 = await store.createResource(admin, input('source', 'Second Pi'));
+  const two = await store.createBinding(admin, { ...bindingInput, sourceId: source2.id });
+  assert.notEqual(two.gatewaySessionId, one.gatewaySessionId);
+  const p2 = await store.createResource(admin, input('project', 'Private project'));
+  const t2 = await store.createResource(admin, input('thread', 'Private thread', { parentId: p2.id }));
+  await assert.rejects(store.createBinding(restricted, { ...bindingInput, projectId: p2.id, threadId: t2.id }), error('FORBIDDEN'));
+  await assert.rejects(store.createBinding(admin, { ...bindingInput, projectId: p2.id }), error('INVALID_THREAD'));
+  await assert.rejects(store.createBinding(admin, { ...bindingInput, projectId: p2.id, threadId: t2.id }), error('BINDING_CONFLICT'));
+});
+
+async function projectEvidence() {
+  const binding = await store.createBinding(restricted, { sourceId: source.id, projectId: project.id, threadId: thread.id, agent: 'pi', nativeSessionId: 'evidence-session' });
+  const exchange: ArchiveExchange = { archiveId: 'archive-turn-1', agent: 'pi', sessionId: binding.gatewaySessionId, occurredAt: '2026-10-14T10:00:00.000Z', input: [], output: [], cut: false, metadata: { provider: 'archive' } };
+  return { binding, exchange, parts: [{ role: 'user' as const, text: 'Phone idea: enforce portfolio risk budget', ordinal: 0 }, { role: 'assistant' as const, text: 'Keep the risk budget at the project boundary.', ordinal: 1 }] };
+}
+
+test('archive projection deduplicates archive+part, preserves evidence, and detects collisions', async () => {
+  assert.ok(store, 'Store implementation is required');
+  const evidence = await projectEvidence();
+  assert.equal(await store.projectExchange(evidence), 2);
+  assert.equal(await store.projectExchange(evidence), 0);
+  await assert.rejects(store.projectExchange({ ...evidence, parts: [{ ...evidence.parts[0]!, text: 'changed evidence' }] }), error('ARCHIVE_CONFLICT'));
+  const page = await store.listContext(restricted, project.id, 0, 10);
+  assert.equal(page.items[0]?.text, 'Phone idea: enforce portfolio risk budget');
+  assert.equal(page.items[0]?.archiveId, 'archive-turn-1');
+  assert.equal(page.items[0]?.nativeSessionId, 'evidence-session');
+  assert.equal(page.items.length, 2);
+  await assert.rejects(store.fetchContext(outsider, page.items[0]!.id, 2), error('NOT_FOUND'));
+  const ungranted = { ...restricted, projectIds: [] };
+  await assert.rejects(store.listContext(ungranted, project.id, 0, 10), error('FORBIDDEN'));
+});
+
+test('lexical and exact vector searches scope before ranking and preserve model dimensions', async () => {
+  assert.ok(store, 'Store implementation is required');
+  const hits = await store.searchLexical(restricted, 'portfolio risk budget', project.id, 10);
+  assert.equal(hits[0]?.item.text, 'Phone idea: enforce portfolio risk budget');
+  assert.equal((await store.searchLexical(outsider, 'portfolio risk', undefined, 10)).length, 0);
+  assert.ok((await store.pendingEmbeddings(10)).some(x => x.id === hits[0]!.item.id));
+  await store.saveEmbedding(hits[0]!.item.id, 'gemma-revision-a', [1, 0, 0]);
+  const evidence = await store.listContext(restricted, project.id, 0, 10);
+  const other = evidence.items.find(item => item.id !== hits[0]!.item.id)!;
+  await store.saveEmbedding(other.id, 'gemma-revision-b', [1, 0]);
+  const vectorHits = await store.searchVector(restricted, [1, 0, 0], 'gemma-revision-a', project.id, 10);
+  assert.equal(vectorHits.length, 1);
+  assert.equal(vectorHits[0]?.item.id, hits[0]?.item.id);
+  assert.ok(vectorHits[0]!.score > 0.99);
+  assert.equal((await store.searchVector(restricted, [1, 0], 'gemma-revision-a', project.id, 10)).length, 0);
+  await assert.rejects(store.saveEmbedding(hits[0]!.item.id, 'gemma', [Number.NaN]), error('INVALID_VECTOR'));
+});
+
+test('catchup only advances with explicit per-consumer acknowledgement', async () => {
+  assert.ok(store, 'Store implementation is required');
+  const page = await store.listContext(restricted, project.id, await store.getCursor(restricted, 'desktop', project.id), 1);
+  assert.equal(page.hasMore, true);
+  assert.equal(page.items.length, 1);
+  assert.equal(await store.getCursor(restricted, 'desktop', project.id), 0);
+  assert.equal(await store.ackCursor(restricted, 'desktop', project.id, page.cursor), page.cursor);
+  assert.equal(await store.getCursor(restricted, 'phone', project.id), 0);
+  assert.equal(await store.ackCursor(restricted, 'desktop', project.id, 0), page.cursor);
+  await assert.rejects(store.ackCursor(restricted, 'desktop', project.id, page.cursor + 1000), error('INVALID_CURSOR'));
+});
+
+const runInput = (requestId: string, extra: Partial<RunInput> = {}): RunInput => ({ projectId: project.id, threadId: thread.id, input: 'Recall my phone idea', requestId, mode: 'discuss', ...extra });
+
+test('durable request IDs deduplicate concurrently and reject changed payloads', async () => {
+  assert.ok(store, 'Store implementation is required');
+  const requests = await Promise.all(Array.from({ length: 5 }, () => store.createRun(restricted, runInput('same-request'))));
+  assert.equal(new Set(requests.map(x => x.run.id)).size, 1);
+  assert.equal(requests.filter(x => !x.duplicate).length, 1);
+  await assert.rejects(store.createRun(restricted, runInput('same-request', { input: 'Execute different work' })), error('REQUEST_CONFLICT'));
+  await assert.rejects(store.getRun(outsider, requests[0]!.run.id), error('NOT_FOUND'));
+});
+
+test('worker claims serialize each thread, allow other threads, and never repeat unknown runs', async () => {
+  assert.ok(store, 'Store implementation is required');
+  const t2 = await store.createResource(admin, input('thread', 'parallel', { parentId: project.id }));
+  await store.createRun(restricted, runInput('queued-second'));
+  await store.createRun(restricted, runInput('parallel-thread', { threadId: t2.id }));
+  const claims = await Promise.all(Array.from({ length: 4 }, () => store.claimRun()));
+  const active = claims.filter(x => x !== null);
+  assert.equal(active.length, 2);
+  assert.equal(new Set(active.map(x => x.threadId)).size, 2);
+  assert.equal(await store.recoverRuns(), 2);
+  assert.equal((await store.getRun(restricted, active[0]!.id)).state, 'unknown');
+  const next = await store.claimRun();
+  assert.ok(next);
+  assert.notEqual(next.id, active[0]!.id);
+  await store.updateRun(next.id, 'completed', 'Result survived reconnection');
+  assert.equal((await store.getRun(restricted, next.id)).output, 'Result survived reconnection');
+  await assert.rejects(store.updateRun(next.id, 'running', ''), error('INVALID_RUN_STATE'));
+});
+
+test('native runtime claims enforce source identity and authorized target, recovery retains unknown outcome', async () => {
+  assert.ok(store, 'Store implementation is required');
+  const runtime = await store.createRun(restricted, runInput('runtime-request', { mode: 'work', targetId: source.id }));
+  const claimed = await store.claimRun();
+  assert.equal(claimed?.id, runtime.run.id);
+  await store.enqueueRuntime(claimed!);
+  await assert.rejects(store.claimRuntime({ ...restricted, subjectId: 'wrong-source' }, source.id), error('FORBIDDEN'));
+  const task = await store.claimRuntime(restricted, source.id);
+  assert.ok(task);
+  assert.equal(task.targetId, source.id);
+  assert.equal(await store.claimRuntime(restricted, source.id), null);
+  await assert.rejects(store.completeRuntime(outsider, source.id, task.id, { state: 'completed', output: 'spoofed' }), error('FORBIDDEN'));
+  const done = await store.completeRuntime(restricted, source.id, task.id, { state: 'completed', output: 'native answer' });
+  assert.equal(done.output, 'native answer');
+  assert.equal(done.state, 'completed');
+  assert.equal((await store.completeRuntime(restricted, source.id, task.id, { state: 'completed', output: 'native answer' })).id, done.id);
+  await assert.rejects(store.completeRuntime(restricted, source.id, task.id, { state: 'completed', output: 'changed result' }), error('RUNTIME_RESULT_CONFLICT'));
+});
+
+test('social sender grants admit once, persist one reply intent, and respect disabled bindings/connections', async () => {
+  assert.ok(store, 'Store implementation is required');
+  const connection = await store.createResource(admin, input('social', 'Telegram', { config: { platform: 'telegram', credentialRef: 'BOT_TOKEN' } }));
+  const binding = await store.bindSocial(admin, { connectionId: connection.id, senderId: 'sender-1', chatId: 'chat-1', projectId: project.id, threadId: thread.id });
+  const social = { connectionId: connection.id, platform: 'telegram' as const, eventId: 'event-1', messageId: 'message-1', senderId: 'sender-1', chatId: 'chat-1', text: 'Phone thought through Telegram', occurredAt: '2026-10-14T12:00:00.000Z', replyState: { message_thread_id: 'topic-route' } };
+  await assert.rejects(store.admitSocial({ ...social, senderId: 'unbound' }), error('SOCIAL_UNBOUND'));
+  const admissions = await Promise.all([store.admitSocial(social), store.admitSocial(social)]);
+  assert.equal(admissions[0]!.run.id, admissions[1]!.run.id);
+  assert.equal(admissions.filter(x => !x.duplicate).length, 1);
+  const claimed = await store.claimRun();
+  assert.equal(claimed?.id, admissions[0]!.run.id);
+  await store.updateRun(claimed!.id, 'completed', 'A durable social response');
+  const deliveries = await store.pendingDeliveries();
+  assert.equal(deliveries.length, 1);
+  assert.equal(deliveries[0]?.run.output, 'A durable social response');
+  assert.deepEqual(deliveries[0]?.replyState, { senderId: 'sender-1', message_thread_id: 'topic-route' });
+  assert.equal((await store.pendingDeliveries()).length, 0, 'Claimed sends cannot be blindly repeated');
+  await store.finishDelivery(deliveries[0]!.id, 'unknown', undefined, 'acknowledgement lost');
+  assert.equal((await store.pendingDeliveries()).length, 0);
+  await store.updateResource(admin, binding.id, { enabled: false }, binding.revision);
+  await assert.rejects(store.admitSocial({ ...social, eventId: 'event-2' }), error('SOCIAL_UNBOUND'));
+  await store.updateResource(admin, connection.id, { enabled: false }, connection.revision);
+  await assert.rejects(store.admitSocial({ ...social, eventId: 'event-3' }), error('SOCIAL_DISABLED'));
+});

@@ -1,0 +1,12 @@
+.git
+node_modules
+dist
+web/dist
+ios
+state
+artifacts
+.env
+.env.*
+!.env.example
+test-results
+web/test-results

@@ -1,0 +1,3 @@
+import test from'node:test';import assert from'node:assert/strict';
+import{createApp}from'./app.js';import type{Store}from'../domain/ports.js';import type{ApiService}from'./app.js';
+test('Telegram webhook body limit applies before parsing even outside authenticated API paths',async()=>{let intake=0;const app=createApp({store:{}as Store,service:{}as ApiService,telegramWebhook:async()=>{intake++;return{status:200};}});const response=await app.request('/channels/telegram/c/webhook',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:'x'.repeat(12*1024*1024)})});assert.equal(response.status,413);assert.equal(intake,0);});

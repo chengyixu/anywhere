@@ -1,0 +1,153 @@
+{
+  "Resource": {
+    "id": "project-1",
+    "ownerId": "owner-1",
+    "kind": "project",
+    "name": "Contract fixture",
+    "enabled": true,
+    "config": {},
+    "capabilities": [],
+    "revision": 1,
+    "createdAt": "2026-10-14T00:00:00.000Z",
+    "updatedAt": "2026-10-14T00:00:00.000Z"
+  },
+  "Principal": {
+    "ownerId": "owner-1",
+    "subjectId": "device-1",
+    "admin": false,
+    "projectIds": [
+      "project-1"
+    ]
+  },
+  "SessionBinding": {
+    "id": "binding-1",
+    "ownerId": "owner-1",
+    "sourceId": "source-1",
+    "projectId": "project-1",
+    "threadId": "thread-1",
+    "agent": "pi",
+    "nativeSessionId": "native-1",
+    "gatewaySessionId": "opaque-gateway-session-1",
+    "createdAt": "2026-10-14T00:00:00.000Z"
+  },
+  "ContextItem": {
+    "id": "context-1",
+    "ownerId": "owner-1",
+    "projectId": "project-1",
+    "threadId": "thread-1",
+    "sourceId": "source-1",
+    "nativeSessionId": "native-1",
+    "archiveId": "archive-1",
+    "role": "user",
+    "text": "那个手机上说的风控想法",
+    "occurredAt": "2026-10-14T00:00:00.000Z",
+    "sequence": 1,
+    "cut": false,
+    "metadata": {
+      "timestampOrigin": "archive",
+      "platformId": "18446744073709551615"
+    }
+  },
+  "ContextPage": {
+    "items": [
+      {
+        "id": "context-1",
+        "ownerId": "owner-1",
+        "projectId": "project-1",
+        "threadId": "thread-1",
+        "sourceId": "source-1",
+        "nativeSessionId": "native-1",
+        "archiveId": "archive-1",
+        "role": "user",
+        "text": "那个手机上说的风控想法",
+        "occurredAt": "2026-10-14T00:00:00.000Z",
+        "sequence": 1,
+        "cut": false,
+        "metadata": {
+          "timestampOrigin": "archive",
+          "platformId": "18446744073709551615"
+        }
+      }
+    ],
+    "cursor": 1,
+    "hasMore": false
+  },
+  "SearchResult": {
+    "hits": [
+      {
+        "item": {
+          "id": "context-1",
+          "ownerId": "owner-1",
+          "projectId": "project-1",
+          "threadId": "thread-1",
+          "sourceId": "source-1",
+          "nativeSessionId": "native-1",
+          "archiveId": "archive-1",
+          "role": "user",
+          "text": "那个手机上说的风控想法",
+          "occurredAt": "2026-10-14T00:00:00.000Z",
+          "sequence": 1,
+          "cut": false,
+          "metadata": {
+            "timestampOrigin": "archive",
+            "platformId": "18446744073709551615"
+          }
+        },
+        "score": 0.032,
+        "methods": [
+          "lexical",
+          "semantic"
+        ]
+      }
+    ],
+    "semantic": "ready"
+  },
+  "Run": {
+    "id": "run-1",
+    "ownerId": "owner-1",
+    "projectId": "project-1",
+    "threadId": "thread-1",
+    "requestId": "request-1",
+    "input": "Recall the phone idea",
+    "output": "The archived idea is available.",
+    "mode": "discuss",
+    "state": "completed",
+    "createdAt": "2026-10-14T00:00:00.000Z",
+    "updatedAt": "2026-10-14T00:00:00.000Z"
+  },
+  "Health": {
+    "status": "degraded",
+    "version": "0.1.0",
+    "database": "ready",
+    "agent": "unconfigured",
+    "archive": "unconfigured",
+    "embeddings": "unconfigured"
+  },
+  "ArchiveSyncResult": {
+    "imported": 1,
+    "bindings": 1,
+    "errors": []
+  },
+  "CursorResult": {
+    "cursor": 1
+  },
+  "RuntimeTask": {
+    "id": "task-1",
+    "runId": "run-1",
+    "targetId": "workspace-1",
+    "input": "Inspect current status",
+    "mode": "work"
+  },
+  "RuntimeResult": {
+    "state": "unknown",
+    "output": "",
+    "error": "Outcome was not acknowledged"
+  },
+  "TokenResponse": {
+    "id": "token-1",
+    "token": "contract-fixture-token-not-a-real-secret"
+  },
+  "Ok": {
+    "ok": true
+  }
+}

@@ -1,0 +1,40 @@
+name: anywhere
+services:
+  database:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: anywhere
+      POSTGRES_USER: anywhere
+      POSTGRES_PASSWORD: ${ANYWHERE_DATABASE_PASSWORD:?set a protected database password}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U anywhere -d anywhere']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+  core:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    env_file:
+      - path: ../.env
+        format: raw
+    environment:
+      ANYWHERE_DATABASE_URL: postgresql://anywhere:${ANYWHERE_DATABASE_PASSWORD:?set a protected database password}@database:5432/anywhere
+      ANYWHERE_HOST: 0.0.0.0
+      ANYWHERE_PORT: '4875'
+      ANYWHERE_STATE_DIR: /app/state
+    ports: ['127.0.0.1:4875:4875']
+    volumes:
+      - core-state:/app/state
+    depends_on:
+      database:
+        condition: service_healthy
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+volumes:
+  database:
+  core-state:
