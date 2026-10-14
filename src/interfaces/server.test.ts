@@ -19,6 +19,14 @@ test('server config rejects incomplete credentials, implicit bootstrap and inval
   assert.deepEqual(full.corsOrigins, ['https://one.test', 'http://localhost:5173']);
 });
 
+test('server selects one explicit read-only archive transport and validates its SSH target',async()=>{
+  const{readServerConfig}=await import('./server.js');
+  const ssh=readServerConfig({...baseEnv,MAGPIE_ARCHIVE_SSH_HOST:'your-host'});
+  assert.deepEqual(ssh.archiveSsh,{host:'your-host',container:'magpie-prod'});
+  assert.throws(()=>readServerConfig({...baseEnv,MAGPIE_ARCHIVE_SSH_HOST:'bad;command'}),{code:'INVALID_CONFIG'});
+  assert.throws(()=>readServerConfig({...baseEnv,MAGPIE_ARCHIVE_SSH_HOST:'your-host',MAGPIE_ADMIN_URL:'https://admin.test',MAGPIE_ADMIN_KEY:'protected'}),{code:'INVALID_CONFIG'});
+});
+
 test('HTTP shutdown closes active event streams without waiting for a client disconnect', async () => {
   const { closeHttpServer } = await import('./server.js');
   const { serve } = await import('@hono/node-server');

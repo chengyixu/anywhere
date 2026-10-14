@@ -19,13 +19,14 @@ import { createSocialSupervisor } from '../infrastructure/channel-state/supervis
 import {SocialControl} from './social-control.js';
 import {WeixinQrLogin} from '../channels/weixin-qr.js';
 import {AttachmentStore} from '../infrastructure/attachments/index.js';
+import {SshMagpieArchiveReader,type SshMagpieArchiveConfig} from '../infrastructure/magpie/ssh-archive.js';
 
 export interface ServerConfig {
   databaseUrl: string; schema?: string; host: string; port: number; corsOrigins: string[]; webRoot?: string;
   migrate: boolean; worker: boolean; workerIntervalMs: number;
   bootstrap?: { principal: Principal; token: string };
   channelKey?: Buffer; channelOwnerId?: string; stateDir?:string;
-  agent?: Omit<PiAgentConfig, 'store'>; archive?: MagpieArchiveConfig; embeddings?: GemmaConfig;
+  agent?: Omit<PiAgentConfig, 'store'>; archive?: MagpieArchiveConfig; archiveSsh?:SshMagpieArchiveConfig; embeddings?: GemmaConfig;
 }
 export interface ServerRuntime { store: Store; service: AnywhereService; config: ServerConfig; }
 export interface ServerExtension { stop(): Promise<void>; }
@@ -70,7 +71,12 @@ export function readServerConfig(env: NodeJS.ProcessEnv): ServerConfig {
     if (!env.ANYWHERE_STATE_DIR?.trim()) throw new AppError('SERVER_UNCONFIGURED', 'ANYWHERE_STATE_DIR is required for persistent Pi sessions', 503);
     config.agent = { apiUrl: url(env.MAGPIE_API_URL!, 'MAGPIE_API_URL'), apiKey: env.MAGPIE_API_KEY!, model: env.MAGPIE_MODEL!, sessionDir: resolve(env.ANYWHERE_STATE_DIR, 'pi-sessions'), sourceId: env.ANYWHERE_PI_SOURCE_ID ?? 'hosted-pi', timeoutMs: number(env, 'ANYWHERE_AGENT_TIMEOUT_MS', 120000, 1, 3600000) };
   }
-  if (requiredGroup(env, ['MAGPIE_ADMIN_URL', 'MAGPIE_ADMIN_KEY'])) config.archive = { adminUrl: url(env.MAGPIE_ADMIN_URL!, 'MAGPIE_ADMIN_URL'), adminKey: env.MAGPIE_ADMIN_KEY! };
+  if (requiredGroup(env, ['MAGPIE_ADMIN_URL', 'MAGPIE_ADMIN_KEY'])) config.archive = { adminUrl: url(env.MAGPIE_ADMIN_URL!, 'MAGPIE_ADMIN_URL'), adminKey: env.MAGPIE_ADMIN_KEY!,cookieName:env.MAGPIE_ADMIN_COOKIE_NAME?.trim()||undefined };
+  if(env.MAGPIE_ARCHIVE_SSH_HOST?.trim()){
+    if(config.archive)throw new AppError('INVALID_CONFIG','Choose one explicit Magpie archive transport');
+    if(!/^[A-Za-z0-9][A-Za-z0-9_.@-]{0,180}$/.test(env.MAGPIE_ARCHIVE_SSH_HOST)||env.MAGPIE_ARCHIVE_CONTAINER&&!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}$/.test(env.MAGPIE_ARCHIVE_CONTAINER))throw new AppError('INVALID_CONFIG','Use an explicit trusted SSH host and container');
+    config.archiveSsh={host:env.MAGPIE_ARCHIVE_SSH_HOST,container:env.MAGPIE_ARCHIVE_CONTAINER??'magpie-prod'};
+  }
   if ((env.GEMMA_EMBEDDINGS_URL?.trim() || env.GEMMA_MODEL?.trim()) && requiredGroup(env, ['GEMMA_EMBEDDINGS_URL', 'GEMMA_MODEL', 'GEMMA_DIMENSIONS'])) config.embeddings = { endpoint: url(env.GEMMA_EMBEDDINGS_URL!, 'GEMMA_EMBEDDINGS_URL'), model: env.GEMMA_MODEL!, dimensions: number(env, 'GEMMA_DIMENSIONS', 0, 1, 4096), apiKey: env.GEMMA_API_KEY };
   if(env.ANYWHERE_CHANNEL_KEY?.trim()){
     if(!env.ANYWHERE_OWNER_ID?.trim())throw new AppError('SERVER_UNCONFIGURED','ANYWHERE_OWNER_ID is required for social supervision',503);
@@ -95,7 +101,7 @@ export async function startServer(config: ServerConfig, hooks: ServerHooks = {})
     if (!await store.health()) throw new AppError('DATABASE_UNAVAILABLE', 'Configured database is unavailable', 503);
     if (config.bootstrap) await bootstrapToken(store, config.bootstrap.principal, config.bootstrap.token);
     const attachments=config.stateDir?new AttachmentStore({pool,store,schema:config.schema,root:resolve(config.stateDir,'attachments')}):undefined;
-    const service = new AnywhereService({ store,attachments, archive: config.archive ? new MagpieArchiveReader(config.archive) : undefined, embeddings: config.embeddings ? new GemmaEmbeddings(config.embeddings) : undefined, agent: config.agent ? new PiAgentRunner(config.agent) : undefined });
+    const service = new AnywhereService({ store,attachments, archive: config.archive ? new MagpieArchiveReader(config.archive) : config.archiveSsh?new SshMagpieArchiveReader(config.archiveSsh):undefined, embeddings: config.embeddings ? new GemmaEmbeddings(config.embeddings) : undefined, agent: config.agent ? new PiAgentRunner(config.agent) : undefined });
     extension = await hooks.start?.({ store, service, config });
     const channelSecrets=config.channelKey?new PostgresChannelSecrets(pool,{schema:config.schema,key:config.channelKey}):undefined;
     const manager=channelSecrets?new ChannelManager({

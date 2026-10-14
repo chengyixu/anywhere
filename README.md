@@ -58,7 +58,7 @@ Verification creates isolated local databases, uses controlled protocol servers 
 ## Current operational boundaries
 
 - Magpie's existing recorder is opt-in, rolling and truncated. The reader cannot recover absent/expired content; verify deployed archive settings and long-term retention before claiming complete history.
-- Gemma requires a real configured embedding endpoint/model. A local start script accepts verified model weights; no substitute embedding model or fake semantic results. Model-host network access was unavailable during initial development, so real semantic quality/performance is not yet validated.
+- Gemma requires a real configured embedding endpoint/model. The approved local activation uses hash-verified EmbeddingGemma Q8_0 and an authenticated loopback endpoint; actual bilingual samples and app semantic recall passed. Broad language quality and production performance still need evaluation.
 - Full interactive terminal rendering is not implemented. Native work delegates a prompt to the registered Herdr target. Private file uploads are project-scoped; text/JSON extraction works, while image/PDF/audio analysis remains explicitly unsupported.
 - WeChat initially supports direct text. Real account authorization, reply-token lifetime and media capabilities must be tested with the selected account; completed output survives failed social delivery.
 - Native iOS builds and contract tests pass; full device/account acceptance needs appropriate local signing and available platform automation. Do not weaken Keychain storage to make unsigned builds appear functional.

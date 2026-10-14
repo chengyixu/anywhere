@@ -8,7 +8,8 @@ const binding: SessionBinding = { id:'b',ownerId:'o',sourceId:'s',projectId:'p',
 test('archive uses protected admin auth, gateway binding, stable occurrence IDs and explicit bounded provenance', async () => {
   let payload = {parts:[{role:'user',kind:'text',text:'repeat'},{role:'user',kind:'text',text:'repeat',cut:3}],cut:true,source:'gateway',captured:2};
   const server = createServer((req,res) => {
-    assert.equal(req.headers.authorization,'Bearer private-admin');
+    assert.equal(req.headers.authorization,undefined);
+    assert.match(req.headers.cookie??'',/^magpie_web_\d+=private-admin$/);
     assert.equal(req.url,'/api/sessions/transcript?agent=pi&id=opaque');
     res.setHeader('Content-Type','application/json'); res.end(JSON.stringify(payload));
   });

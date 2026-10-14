@@ -22,7 +22,7 @@ test('phone chat through actual Pi becomes scoped central evidence recalled by a
  const state=await mkdtemp(join(tmpdir(),'anywhere-product-'));let receivedSession='';let phoneInput='';
  const upstream=createServer(async(req,res)=>{
   if(req.url?.startsWith('/api/sessions/transcript')){
-   assert.equal(req.headers.authorization,'Bearer archive-test-key');
+   assert.match(req.headers.cookie??'',/^magpie_web_\d+=archive-test-key$/);
    assert.equal(new URL(req.url,'http://localhost').searchParams.get('id'),receivedSession);
    res.setHeader('content-type','application/json');res.end(JSON.stringify({source:'gateway',captured:1,cut:false,parts:[{role:'user',text:phoneInput},{role:'assistant',text:'Preserve the risk budget at the project boundary.'}]}));return;
   }
