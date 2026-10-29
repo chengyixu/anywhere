@@ -19,8 +19,8 @@ type Connection = {
 };
 const ended = (session: TerminalSession) => session.state === 'closed' || session.state === 'unknown';
 
-export function Terminal({ api, project, thread, resources }: {
-  api: AnywhereApi; project: Resource; thread: Resource; resources: Resource[];
+export function Terminal({ api, thread, resources }: {
+  api: AnywhereApi; thread: Resource; resources: Resource[];
 }) {
   const [mode, setMode] = useState<TerminalSession['mode']>('observe');
   const [targetId, setTargetId] = useState('');
@@ -35,20 +35,20 @@ export function Terminal({ api, project, thread, resources }: {
   const renderer = useRef<AnsiTerminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
   const connection = useRef<Connection | null>(null);
-  const targets = terminalTargets(resources, project, thread, mode);
+  const targets = terminalTargets(resources, thread, mode);
   const target = targets.find(value => value.id === targetId);
-  const currentProps = useRef({ api, project, thread, resources });
-  currentProps.current = { api, project, thread, resources };
+  const currentProps = useRef({ api, thread, resources });
+  currentProps.current = { api, thread, resources };
 
   function live(value: Connection): boolean {
     const current = currentProps.current;
     return connection.current === value && !value.stopped && current.api === value.api &&
-      (!value.session || (value.session.projectId === current.project.id && value.session.threadId === current.thread.id));
+      (!value.session || value.session.threadId === current.thread.id);
   }
   function authorized(value: Connection): boolean {
     if (!value.session) return false;
     const current = currentProps.current;
-    const allowed = terminalTargets(current.resources, current.project, current.thread, value.session.mode).find(candidate => candidate.id === value.session!.targetId);
+    const allowed = terminalTargets(current.resources, current.thread, value.session.mode).find(candidate => candidate.id === value.session!.targetId);
     const sourceId = allowed?.kind === 'source' ? allowed.id : allowed?.config.sourceId;
     return !!allowed && sourceId === value.session.sourceId && allowed.config.nativeTargetId === value.nativeTargetId;
   }
@@ -127,13 +127,13 @@ export function Terminal({ api, project, thread, resources }: {
       connection.current = null;
       if (value) void release(value);
     };
-  }, [api, project.id, thread.id]);
+  }, [api, thread.id]);
 
   useEffect(() => {
     const value = connection.current;
     if (!value?.session || !live(value)) return;
     if (!authorized(value)) stop(value, 'Terminal access or source binding changed. The session was stopped.');
-  }, [resources, project, thread]);
+  }, [resources, thread]);
 
   async function open(event: FormEvent): Promise<void> {
     event.preventDefault();
@@ -156,11 +156,11 @@ export function Terminal({ api, project, thread, resources }: {
     setDraft('');
     try {
       // Opening is never replayed. A late successful response is released even after the view unmounts.
-      const opened = await api.openTerminal({ requestId: crypto.randomUUID(), projectId: project.id, threadId: thread.id, targetId: target.id, mode, cols, rows });
+      const opened = await api.openTerminal({ requestId: crypto.randomUUID(), threadId: thread.id, targetId: target.id, mode, cols, rows });
       value.session = opened;
       if (!live(value)) { await release(value); return; }
       const sourceId = target.kind === 'source' ? target.id : target.config.sourceId;
-      if (opened.projectId !== project.id || opened.threadId !== thread.id || opened.targetId !== target.id || opened.sourceId !== sourceId || opened.mode !== mode || opened.cursor !== 0) throw new Error('TERMINAL_SESSION_MISMATCH: The core did not confirm the requested terminal.');
+      if (opened.threadId !== thread.id || opened.targetId !== target.id || opened.sourceId !== sourceId || opened.mode !== mode || opened.cursor !== 0) throw new Error('TERMINAL_SESSION_MISMATCH: The core did not confirm the requested terminal.');
       if (ended(opened)) throw new Error(opened.error ?? `Terminal is ${opened.state}.`);
       if (!authorized(value)) throw new Error('Terminal access or source binding changed while opening.');
       setSession(opened);
@@ -248,7 +248,7 @@ export function Terminal({ api, project, thread, resources }: {
           {targets.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}
         </select>
       </Field>
-      {targets.length === 0 && <Notice>No enabled sources advertise terminal.{mode} for this project.</Notice>}
+      {targets.length === 0 && <Notice>No enabled sources advertise terminal.{mode}.</Notice>}
       {mode === 'control' && <p className="mode-help">Acquiring control changes keyboard and geometry ownership. An existing controller is never taken over.</p>}
       <div className="actions">
         <button className="primary" disabled={!target || busy || connected}>{busy ? 'Opening…' : mode === 'control' ? 'Acquire control' : 'Observe terminal'}</button>

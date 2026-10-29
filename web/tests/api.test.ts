@@ -9,10 +9,10 @@ import {
 } from '../../src/contracts/index.js';
 
 const stamp = '2026-10-14T12:00:00.000Z';
-const project = ResourceSchema.parse({
-  id: 'p1',
+const thread = ResourceSchema.parse({
+  id: 't1',
   ownerId: 'owner',
-  kind: 'project',
+  kind: 'thread',
   name: 'Research',
   revision: 1,
   createdAt: stamp,
@@ -21,7 +21,6 @@ const project = ResourceSchema.parse({
 const run = RunSchema.parse({
   id: 'r1',
   ownerId: 'owner',
-  projectId: 'p1',
   threadId: 't1',
   requestId: 'req1',
   input: 'Review the plan',
@@ -44,7 +43,6 @@ test('client validates shared request contract, scopes URLs, and sends bearer on
   );
   const result = await api.submitRun(
     RunInputSchema.parse({
-      projectId: 'p1',
       threadId: 't1',
       requestId: 'req1',
       input: 'Review the plan',
@@ -70,7 +68,7 @@ test('client validates shared request contract, scopes URLs, and sends bearer on
 });
 
 const attachment = AttachmentSchema.parse({
-  id: 'a1', ownerId: 'owner', projectId: 'p1', threadId: 't1',
+  id: 'a1', ownerId: 'owner', threadId: 't1',
   name: 'notes.md', mimeType: 'text/markdown', size: 13,
   sha256: 'a'.repeat(64), createdAt: stamp, text: 'Project notes', extraction: 'text',
 });
@@ -82,7 +80,7 @@ test('attachment upload sends scoped multipart bytes and leaves the boundary to 
     request = new Request(input, init);
     return Response.json(attachment, { status: 201 });
   });
-  const result = await api.uploadAttachment({ projectId: 'p1', threadId: 't1' },
+  const result = await api.uploadAttachment({ threadId: 't1' },
     new File(['Project notes'], 'notes.md', { type: 'text/markdown' }));
   assert.deepEqual(result, attachment);
   assert.equal(request?.url, 'https://core.example/api/attachments');
@@ -91,7 +89,7 @@ test('attachment upload sends scoped multipart bytes and leaves the boundary to 
   assert.match(request?.headers.get('content-type') ?? '', /^multipart\/form-data; boundary=/);
   assert.equal(request?.credentials, 'omit');
   const form = await request!.formData();
-  assert.equal(form.get('projectId'), 'p1');
+  assert.equal(form.has('projectId'), false);
   assert.equal(form.get('threadId'), 't1');
   const file = form.get('file') as File;
   assert.equal(file.name, 'notes.md');
@@ -116,8 +114,8 @@ test('attachment upload rejects invalid scope, media, filenames, empty and overs
     new File([], 'empty.txt', { type: 'text/plain' }),
     new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'big.txt', { type: 'text/plain' }),
     new File(['x'], 'unknown.bin'),
-  ]) assert.throws(() => api.uploadAttachment({ projectId: 'p1', threadId: 't1' }, file), /invalid|safe filename|nonempty|10 MiB|unsupported/i);
-  assert.throws(() => api.uploadAttachment({ projectId: '', threadId: 't1' },
+  ]) assert.throws(() => api.uploadAttachment({ threadId: 't1' }, file), /invalid|safe filename|nonempty|10 MiB|unsupported/i);
+  assert.throws(() => api.uploadAttachment({ threadId: '' },
     new File(['x'], 'notes.txt', { type: 'text/plain' })));
   assert.equal(requests, 0);
 });
@@ -128,10 +126,10 @@ test('attachment upload resolves known empty browser media types and rejects mal
     assert.equal((form.get('file') as File).type, 'text/markdown');
     return Response.json(attachment, { status: 201 });
   });
-  await api.uploadAttachment({ projectId: 'p1', threadId: 't1' }, new File(['Project notes'], 'notes.md'));
+  await api.uploadAttachment({ threadId: 't1' }, new File(['Project notes'], 'notes.md'));
   for (const response of [{ id: 'missing-fields' }, { ...attachment, threadId: 'other' }]) {
     const malformed = new AnywhereApi('', 'token', async () => Response.json(response, { status: 201 }));
-    await assert.rejects(malformed.uploadAttachment({ projectId: 'p1', threadId: 't1' },
+    await assert.rejects(malformed.uploadAttachment({ threadId: 't1' },
       new File(['Project notes'], 'notes.md', { type: 'text/markdown' })),
       (error: unknown) => error instanceof ApiError && error.code === 'invalid_response');
   }
@@ -139,7 +137,6 @@ test('attachment upload resolves known empty browser media types and rejects mal
 
 test('run acceptance requires matching request, conversation and original attachment IDs', async () => {
   for (const response of [
-    { ...run, projectId: 'other', attachmentIds: ['a1'] },
     { ...run, threadId: 'other', attachmentIds: ['a1'] },
     { ...run, requestId: 'other', attachmentIds: ['a1'] },
     { ...run, attachmentIds: ['other'] },
@@ -155,9 +152,9 @@ test('resource update preserves concurrency revision and canonical patch fields'
   let request: Request | undefined;
   const api = new AnywhereApi('', 'token', async (input, init) => {
     request = new Request(new URL(String(input), 'http://localhost'), init);
-    return Response.json({ ...project, name: 'Renamed', revision: 2 });
+    return Response.json({ ...thread, name: 'Renamed', revision: 2 });
   });
-  const result = await api.updateResource(project, {
+  const result = await api.updateResource(thread, {
     name: 'Renamed',
     enabled: false,
   });
@@ -168,13 +165,36 @@ test('resource update preserves concurrency revision and canonical patch fields'
   });
 });
 
+test('owner-wide context calls carry no project selector', async () => {
+  const requests: Request[] = [];
+  const api = new AnywhereApi('https://core.example', 'token', async (input, init) => {
+    const request = new Request(input, init);
+    requests.push(request);
+    const path = new URL(request.url).pathname;
+    if (path.endsWith('/index/status')) return Response.json({ model: 'm', total: 3, indexed: 2, pending: 1, failed: 0 });
+    if (path.endsWith('/index/rebuild')) return Response.json({ queued: 1 });
+    if (path.endsWith('/catchup')) return Response.json({ items: [], cursor: 4, hasMore: false });
+    return Response.json({ consumer: 'web', cursor: 4 });
+  });
+  assert.equal((await api.indexStatus()).total, 3);
+  assert.equal((await api.rebuildIndex()).queued, 1);
+  await api.catchup('web');
+  await api.ack('web', 4);
+  assert.deepEqual(requests.map(request => request.url.replace('https://core.example', '')), [
+    '/api/context/index/status', '/api/context/index/rebuild', '/api/context/catchup?consumer=web&limit=30', '/api/context/ack',
+  ]);
+  assert.equal(requests[1]?.method, 'POST');
+  assert.equal(await requests[1]?.text(), '');
+  assert.deepEqual(await requests[3]?.json(), { consumer: 'web', through: 4 });
+});
+
 test('API errors retain structured reason and invalid responses fail explicitly', async () => {
   const forbidden = new AnywhereApi('', 'token', async () =>
     Response.json(
       {
         error: {
           code: 'scope_denied',
-          message: 'Project is outside your grants',
+          message: 'Thread is outside your grants',
         },
       },
       { status: 403 },
@@ -231,13 +251,11 @@ test('token issue and revoke use the canonical scoped contract without exposing 
   );
   const issued = await api.issueToken({
     subjectId: 's1',
-    projectIds: ['p1'],
     label: 'Studio connector',
   });
   assert.equal(issued.token.length, 40);
   assert.deepEqual(await requests[0]?.json(), {
     subjectId: 's1',
-    projectIds: ['p1'],
     label: 'Studio connector',
   });
   await api.revokeToken(issued.id);

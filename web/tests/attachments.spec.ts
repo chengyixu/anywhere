@@ -15,26 +15,24 @@ test.afterEach(async () => {
   expect(fixtureErrors.splice(0)).toEqual([]);
 });
 const storedAttachment = (id = 'a1', extras: Partial<Attachment> = {}) => AttachmentSchema.parse({
-  id, ownerId: 'owner', projectId: 'p1', threadId: 't1', name: 'notes.md', mimeType: 'text/markdown',
+  id, ownerId: 'owner', threadId: 't1', name: 'notes.md', mimeType: 'text/markdown',
   size: 13, sha256: 'a'.repeat(64), createdAt: stamp, text: 'Project notes', extraction: 'text', ...extras,
 });
 const storedRun = (attachmentIds = ['a1'], extras: Partial<Run> = {}) => RunSchema.parse({
-  id: 'history', ownerId: 'owner', projectId: 'p1', threadId: 't1', requestId: 'stored-request',
+  id: 'history', ownerId: 'owner', threadId: 't1', requestId: 'stored-request',
   input: 'Previously shared evidence', output: 'Stored answer', mode: 'discuss', state: 'completed',
   createdAt: stamp, updatedAt: stamp, attachmentIds, ...extras,
 });
 async function boundary(page: Page, initial: { runs?: Run[]; attachments?: Attachment[]; realHttp?: boolean } = {}) {
   const resources = [
-    ['p1', 'project', 'Research', undefined],
-    ['t1', 'thread', 'Plan', 'p1'],
-    ['t2', 'thread', 'Second idea', 'p1'],
-    ['p2', 'project', 'Other project', undefined],
-    ['t3', 'thread', 'Other plan', 'p2'],
-  ].map(([id, kind, name, parentId]) => ResourceSchema.parse({ id, kind, name, parentId,
+    ['t1', 'thread', 'Plan'],
+    ['t2', 'thread', 'Second idea'],
+    ['t3', 'thread', 'Other plan'],
+  ].map(([id, kind, name]) => ResourceSchema.parse({ id, kind, name,
     ownerId: 'owner', revision: 1, createdAt: stamp, updatedAt: stamp }));
   const runs: Run[] = [...initial.runs ?? []];
   const attachments = new Map((initial.attachments ?? []).map(attachment => [attachment.id, attachment]));
-  const uploads: { projectId: string; threadId: string; name: string; bytes: string }[] = [];
+  const uploads: { threadId: string; name: string; bytes: string }[] = [];
   const requests: { path: string; query: string; authorization: string | undefined }[] = [];
   let submissions = 0;
   type FixtureRequest = Pick<BrowserRequest, 'url' | 'method' | 'headers' | 'postDataBuffer' | 'postDataJSON'>;
@@ -53,7 +51,7 @@ async function boundary(page: Page, initial: { runs?: Run[]; attachments?: Attac
         : route.fulfill({ json: attachment });
     }
     switch (url.pathname) {
-      case '/api/me': return route.fulfill({ json: { ownerId: 'owner', subjectId: 'browser', admin: true, projectIds: ['p1', 'p2'] } });
+      case '/api/me': return route.fulfill({ json: { ownerId: 'owner', subjectId: 'browser', admin: true } });
       case '/api/resources': return route.fulfill({ json: resources });
       case '/api/health': return route.fulfill({ json: { status: 'ok', version: 'test', database: 'ready', agent: 'ready', archive: 'ready', embeddings: 'unconfigured' } });
       case '/api/attachments': {
@@ -61,7 +59,8 @@ async function boundary(page: Page, initial: { runs?: Run[]; attachments?: Attac
         expect(request.headers()['content-type']).toMatch(/^multipart\/form-data; boundary=/);
         const form = await new Response(new Uint8Array(request.postDataBuffer()!), { headers: { 'content-type': request.headers()['content-type']! } }).formData();
         const file = form.get('file') as File;
-        const scope = { projectId: String(form.get('projectId')), threadId: String(form.get('threadId')) };
+        const scope = { threadId: String(form.get('threadId')) };
+        expect(form.has('projectId')).toBe(false);
         uploads.push({ ...scope, name: file.name, bytes: await file.text() });
         const attachment = AttachmentSchema.parse({ ...scope, id: `a${uploads.length}`, ownerId: 'owner',
           name: file.name, mimeType: file.type, size: file.size, sha256: 'a'.repeat(64), createdAt: stamp,
@@ -269,8 +268,8 @@ test('uploads scoped multipart evidence, displays honest extraction status, remo
   await expect(selected(page).getByText('Stored original; content extraction unavailable', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Send message' })).toBeDisabled();
   expect(api.uploads).toEqual([
-    { projectId: 'p1', threadId: 't1', name: 'notes.md', bytes: 'Project notes' },
-    { projectId: 'p1', threadId: 't1', name: 'photo.png', bytes: 'controlled image boundary' },
+    { threadId: 't1', name: 'notes.md', bytes: 'Project notes' },
+    { threadId: 't1', name: 'photo.png', bytes: 'controlled image boundary' },
   ]);
   await page.getByRole('button', { name: 'Remove photo.png', exact: true }).click();
   await expect(selected(page).getByText('photo.png', { exact: true })).toHaveCount(0);
@@ -284,11 +283,11 @@ test('uploads scoped multipart evidence, displays honest extraction status, remo
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('');
   await expect(selected(page)).toHaveCount(0);
-  expect(api.runs[0]).toMatchObject({ projectId: 'p1', threadId: 't1', input: 'Review these notes', attachmentIds: ['a1'] });
+  expect(api.runs[0]).toMatchObject({ threadId: 't1', input: 'Review these notes', attachmentIds: ['a1'] });
   expect(api.submissions).toBe(1);
 });
 
-test('attachment references stay with their original project and thread across navigation', async ({ page }) => {
+test('attachment references stay with their original thread across navigation', async ({ page }) => {
   const api = await boundary(page);
   await page.getByLabel('Attach files', { exact: true }).setInputFiles(textFile());
   await expect(selected(page).getByText('notes.md', { exact: true })).toBeVisible();
@@ -299,10 +298,9 @@ test('attachment references stay with their original project and thread across n
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('');
   expect(api.runs[0]?.attachmentIds).toBeUndefined();
-  await page.getByLabel('Project', { exact: true }).selectOption('p2');
+  await page.getByLabel('Thread', { exact: true }).selectOption('t3');
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEnabled();
   await expect(selected(page)).toHaveCount(0);
-  await page.getByLabel('Project', { exact: true }).selectOption('p1');
   await page.getByLabel('Thread', { exact: true }).selectOption('t1');
   await expect(selected(page).getByText('notes.md', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Context', exact: true }).click();
@@ -368,7 +366,7 @@ test('an in-flight upload blocks sending and remains bound to its starting threa
   await page.getByLabel('Thread', { exact: true }).selectOption('t2');
   release();
   await expect.poll(() => api.uploads.length).toBe(1);
-  expect(api.uploads[0]).toMatchObject({ projectId: 'p1', threadId: 't1' });
+  expect(api.uploads[0]).toMatchObject({ threadId: 't1' });
   await expect(selected(page)).toHaveCount(0);
   await page.getByLabel('Thread', { exact: true }).selectOption('t1');
   await expect(selected(page).getByText('notes.md', { exact: true })).toBeVisible();

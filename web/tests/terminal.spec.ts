@@ -14,9 +14,9 @@ const screen = (page: Page) => terminalRegion(page).locator('.xterm-rows');
 
 async function boundary(page: Page, options: { capabilities?: string[]; disabledAncestor?: boolean; frames?: TerminalFrame[]; pageError?: boolean; busy?: boolean } = {}) {
   const resources = [
-    resource('p1', 'project'), resource('t1', 'thread', { parentId: 'p1' }), resource('t2', 'thread', { parentId: 'p1' }),
+    resource('t1', 'thread'), resource('t2', 'thread'),
     resource('root', 'device', { enabled: !options.disabledAncestor }), resource('device', 'device', { parentId: 'root' }),
-    resource('source', 'source', { parentId: 'device', config: { projectId: 'p1', nativeTargetId: 'native-pane' }, capabilities: options.capabilities ?? ['terminal.observe', 'terminal.control'] }),
+    resource('source', 'source', { parentId: 'device', config: { nativeTargetId: 'native-pane' }, capabilities: options.capabilities ?? ['terminal.observe', 'terminal.control'] }),
   ];
   const opens: TerminalOpenInput[] = [];
   const inputs: ReturnType<typeof TerminalInputSchema.parse>[] = [];
@@ -30,7 +30,7 @@ async function boundary(page: Page, options: { capabilities?: string[]; disabled
     if (url.pathname !== '/api/health') expect(request.headers().authorization).toBe('Bearer terminal-test-secret');
     expect(url.href).not.toContain('terminal-test-secret');
     switch (url.pathname) {
-      case '/api/me': return route.fulfill({ json: { ownerId: 'owner', subjectId: 'browser', admin: true, projectIds: ['p1'] } });
+      case '/api/me': return route.fulfill({ json: { ownerId: 'owner', subjectId: 'browser', admin: true } });
       case '/api/resources': return route.fulfill({ json: resources });
       case '/api/health': return route.fulfill({ json: { status: 'ok', version: 'test', database: 'ready', agent: 'ready', archive: 'ready', embeddings: 'unconfigured' } });
       case '/api/runs': return route.fulfill({ json: [] });
@@ -99,7 +99,7 @@ test('Chat opens the terminal dialog read-only and renders ANSI updates without 
   await expect(screen(page)).not.toContainText('Before');
   expect(await screen(page).innerText()).not.toContain('\x1b');
   expect(api.opens).toHaveLength(1);
-  expect(api.opens[0]).toMatchObject({ projectId: 'p1', threadId: 't1', targetId: 'source', mode: 'observe' });
+  expect(api.opens[0]).toMatchObject({ threadId: 't1', targetId: 'source', mode: 'observe' });
   expect(api.inputs).toEqual([]);
   expect(api.pages.slice(0, 2).map(value => value.after)).toEqual([0, 1]);
   expect(api.pages[1]!.at - api.pages[0]!.at).toBeGreaterThanOrEqual(450);

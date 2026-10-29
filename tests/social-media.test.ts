@@ -21,7 +21,7 @@ assert.ok(databaseUrl, 'Isolated test database required');
 const parsed = new URL(databaseUrl);
 assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname));
 assert.match(parsed.pathname, /test/);
-const principal: Principal = { ownerId: 'social-owner', subjectId: 'admin', admin: true, projectIds: [] };
+const principal: Principal = { ownerId: 'social-owner', subjectId: 'admin', admin: true };
 const code = (expected: string) => (error: unknown) => error instanceof AppError && error.code === expected;
 
 async function fixture() {
@@ -30,11 +30,10 @@ async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'anywhere-social-media-'));
   await migrate(pool, { schema });
   const store = new PostgresStore(pool, { schema });
-  const project = await store.createResource(principal, { kind: 'project', name: 'Social media', enabled: true, config: {}, capabilities: [] });
-  const thread = await store.createResource(principal, { kind: 'thread', name: 'Messages', parentId: project.id, enabled: true, config: {}, capabilities: [] });
+  const thread = await store.createResource(principal, { kind: 'thread', name: 'Messages', enabled: true, config: {}, capabilities: [] });
   const connection = await store.createResource(principal, { kind: 'social', name: 'Telegram', enabled: true, config: { platform: 'telegram' }, capabilities: [] });
   const route = { connectionId: connection.id, platform: 'telegram' as const, senderId: '7', chatId: '7' };
-  const binding = await store.bindSocial(principal, { ...route, projectId: project.id, threadId: thread.id });
+  const binding = await store.bindSocial(principal, { ...route, threadId: thread.id });
   const context = { route, eventId: '1', messageId: '2' };
   const update = { update_id: 1, message: { message_id: 2, date: 1700000000, from: { id: 7, is_bot: false, first_name: 'Sender' }, chat: { id: 7, type: 'private' }, caption: 'Keep my caption', document: { file_id: 'file', file_unique_id: 'unique', file_name: 'note.txt', mime_type: 'text/plain', file_size: 11 } } } as Update;
   const counts = { metadata: 0, downloads: 0 };
@@ -53,19 +52,19 @@ async function fixture() {
   const receive = () => media.telegram!(update, api, new AbortController().signal, context);
   const input = (attachmentIds: string[], eventId = '1'): SocialInput => ({ ...route, eventId, messageId: '2', text: '', attachmentIds, occurredAt: '2023-11-14T22:13:20.000Z', replyState: {} });
   const cleanup = async () => { await pool.query(`DROP SCHEMA "${schema}" CASCADE`); await pool.end(); await rm(root, { recursive: true, force: true }); };
-  return { pool, store, schema, root, project, thread, connection, binding, route, context, update, api, counts, attachments, options, media, receive, input, cleanup };
+  return { pool, store, schema, root, thread, connection, binding, route, context, update, api, counts, attachments, options, media, receive, input, cleanup };
 }
 
 test('social media retains exact original and extraction once across hook recreation and durable social admission', async () => {
   const f = await fixture();
   try {
-    assert.deepEqual(await f.store.resolveSocialScope(f.route), { principal: { ownerId: principal.ownerId, subjectId: f.binding.id, admin: false, projectIds: [f.project.id] }, projectId: f.project.id, threadId: f.thread.id });
+    assert.deepEqual(await f.store.resolveSocialScope(f.route), { principal: { ownerId: principal.ownerId, subjectId: f.binding.id, admin: false }, threadId: f.thread.id });
     const first = await f.receive();
     assert.equal(typeof first, 'object'); if (typeof first === 'string') throw new Error('Structured media required');
     assert.equal(first.attachmentIds.length, 1);
     const retained = await f.attachments.read(principal, first.attachmentIds[0]!);
     assert.equal(retained.bytes.toString(), 'hello media'); assert.equal(retained.metadata.text, 'hello media');
-    assert.equal(retained.metadata.projectId, f.project.id); assert.equal(retained.metadata.threadId, f.thread.id);
+    assert.equal(retained.metadata.threadId, f.thread.id);
     const replay = await createSocialMedia(f.options).telegram!(f.update, f.api, new AbortController().signal, f.context);
     assert.deepEqual(replay, first); assert.deepEqual(f.counts, { metadata: 1, downloads: 1 });
     const admission = await f.store.admitSocial(f.input(first.attachmentIds));
@@ -100,19 +99,15 @@ test('Telegram webhook through durable media, admission and worker dispatch pres
   } finally { await transport.stop(); await f.cleanup(); }
 });
 
-test('social admission rejects foreign owner, project, thread and absent attachment IDs through SQL scope', async () => {
+test('social admission rejects foreign owner, other-thread and absent attachment IDs through SQL scope', async () => {
   const f = await fixture();
   try {
     const foreignOwner = { ...principal, ownerId: 'another-owner' };
-    const p2 = await f.store.createResource(foreignOwner, { kind: 'project', name: 'Foreign', enabled: true, config: {}, capabilities: [] });
-    const t2 = await f.store.createResource(foreignOwner, { kind: 'thread', name: 'Foreign thread', parentId: p2.id, enabled: true, config: {}, capabilities: [] });
-    const otherThread = await f.store.createResource(principal, { kind: 'thread', name: 'Other thread', parentId: f.project.id, enabled: true, config: {}, capabilities: [] });
-    const otherProject = await f.store.createResource(principal, { kind: 'project', name: 'Other project', enabled: true, config: {}, capabilities: [] });
-    const otherProjectThread = await f.store.createResource(principal, { kind: 'thread', name: 'Other project thread', parentId: otherProject.id, enabled: true, config: {}, capabilities: [] });
-    const foreign = await f.attachments.create(foreignOwner, { projectId: p2.id, threadId: t2.id, name: 'foreign.txt', mimeType: 'text/plain' }, Buffer.from('secret'));
-    const wrongThread = await f.attachments.create(principal, { projectId: f.project.id, threadId: otherThread.id, name: 'other.txt', mimeType: 'text/plain' }, Buffer.from('another conversation'));
-    const wrongProject = await f.attachments.create(principal, { projectId: otherProject.id, threadId: otherProjectThread.id, name: 'other.txt', mimeType: 'text/plain' }, Buffer.from('another project'));
-    for (const id of [foreign.id, wrongThread.id, wrongProject.id, randomUUID()]) {
+    const t2 = await f.store.createResource(foreignOwner, { kind: 'thread', name: 'Foreign thread', enabled: true, config: {}, capabilities: [] });
+    const otherThread = await f.store.createResource(principal, { kind: 'thread', name: 'Other thread', enabled: true, config: {}, capabilities: [] });
+    const foreign = await f.attachments.create(foreignOwner, { threadId: t2.id, name: 'foreign.txt', mimeType: 'text/plain' }, Buffer.from('secret'));
+    const wrongThread = await f.attachments.create(principal, { threadId: otherThread.id, name: 'other.txt', mimeType: 'text/plain' }, Buffer.from('another conversation'));
+    for (const id of [foreign.id, wrongThread.id, randomUUID()]) {
       await assert.rejects(f.store.admitSocial(f.input([id])), code('FORBIDDEN'));
     }
     assert.equal((await f.store.listRuns(principal)).length, 0);
@@ -178,7 +173,7 @@ test('revocation while getFile is pending prevents the original download request
     await assert.rejects(f.media.telegram!(f.update, api, new AbortController().signal, f.context), code('SOCIAL_UNBOUND'));
     assert.equal(f.counts.downloads, 0); assert.deepEqual(await readdir(f.root), []);
     assert.equal((await f.pool.query(`SELECT * FROM "${f.schema}".social_media`)).rowCount, 0);
-    await f.store.bindSocial(principal, { ...f.route, projectId: f.project.id, threadId: f.thread.id });
+    await f.store.bindSocial(principal, { ...f.route, threadId: f.thread.id });
     const replay = await f.receive(); if (typeof replay === 'string') throw new Error('Structured result required');
     assert.equal(replay.attachmentIds.length, 1);
     assert.equal((await f.attachments.read(principal, replay.attachmentIds[0]!)).bytes.toString(), 'hello media');
@@ -199,7 +194,7 @@ test('grant revoked while downloading prevents original retention and social adm
     assert.equal((await f.pool.query(`SELECT * FROM "${f.schema}".attachments`)).rowCount, 0);
     await assert.rejects(f.store.admitSocial({ ...f.input([]), text: 'caption' }), code('SOCIAL_UNBOUND'));
     assert.equal((await f.pool.query(`SELECT * FROM "${f.schema}".social_media`)).rowCount, 0);
-    await f.store.bindSocial(principal, { ...f.route, projectId: f.project.id, threadId: f.thread.id });
+    await f.store.bindSocial(principal, { ...f.route, threadId: f.thread.id });
     const replay = await f.receive(); if (typeof replay === 'string') throw new Error('Structured result required');
     assert.equal(replay.attachmentIds.length, 1);
     assert.equal((await f.attachments.read(principal, replay.attachmentIds[0]!)).bytes.toString(), 'hello media');
@@ -277,9 +272,9 @@ test('rebinding a conversation never returns a cached file or prior run from its
   try {
     const result = await f.receive(); if (typeof result === 'string') throw new Error('Structured result required');
     await f.store.admitSocial(f.input(result.attachmentIds));
-    const otherThread = await f.store.createResource(principal, { kind: 'thread', name: 'Rebound thread', parentId: f.project.id, enabled: true, config: {}, capabilities: [] });
+    const otherThread = await f.store.createResource(principal, { kind: 'thread', name: 'Rebound thread', enabled: true, config: {}, capabilities: [] });
     await f.store.updateResource(principal, f.binding.id, { enabled: false }, f.binding.revision);
-    await f.store.bindSocial(principal, { ...f.route, projectId: f.project.id, threadId: otherThread.id });
+    await f.store.bindSocial(principal, { ...f.route, threadId: otherThread.id });
     await assert.rejects(f.receive(), code('SOCIAL_MEDIA_CONFLICT'));
     await assert.rejects(f.store.admitSocial(f.input(result.attachmentIds)), code('SOCIAL_EVENT_REBOUND'));
     assert.deepEqual(f.counts, { metadata: 1, downloads: 1 });

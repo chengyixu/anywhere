@@ -1,6 +1,6 @@
 # Anywhere
 
-Shared project conversation and recall across native agents, web, iOS, Telegram and WeChat, with one cloud core. The deployed core/web is https://anywhere.example.com on the selected your server server; it runs independently of the Mac. Hosted Pi uses the configured Magpie provider. Native agents keep their own harness/session/files; Anywhere binds central gateway evidence to projects and threads rather than uploading the same transcript from every machine.
+Shared conversation and recall across native agents, web, iOS, Telegram and WeChat, with one cloud core. The deployed core/web is https://anywhere.example.com on the selected your server server; it runs independently of the Mac. Hosted Pi uses the configured Magpie provider. Native agents keep their own harness/session/files; Anywhere ingests every central gateway session into its own thread rather than uploading the same transcript from every machine.
 
 ## Open WebUI
 
@@ -25,7 +25,7 @@ Set ANYWHERE_MIGRATE=1 on first database startup. Set a random ANYWHERE_BOOTSTRA
 
 ## Implemented
 
-- Typed resource registry: projects, threads, devices, products/sources, workspaces, social connections and deployment metadata, with revision checks and project grants for resource access. Memory retrieval is owner-routed through core and Magpie's native context sessions.
+- Typed resource registry: threads, devices, products/sources, workspaces, social connections and deployment metadata, with revision checks. All memory belongs to the owner; there are no projects. Memory retrieval is owner-routed through core and Magpie's native context sessions.
 - Supported Magpie gateway transcript reader and central retained context projection, bounded/truncated provenance, scoped exact fetch, lexical/vector candidate retrieval and rank fusion, consumer catchup/ack.
 - Ordinary remote Pi sessions through Magpie: Discuss answers from fetched core memory; Work uses Pi's normal read/bash/edit/write tools with that memory and needs no native target. Persistent sessions load the configured native Pi resources.
 - CLI, MCP stdio server, native Pi session-header/recall extension with bounded prompt-time catchup, and outbound registered Herdr target connector.
@@ -40,10 +40,10 @@ The application does not publish or change Magpie's official source, provider se
 export ANYWHERE_URL=http://127.0.0.1:4875
 export ANYWHERE_TOKEN=your-scoped-token
 npm run cli -- status --json
-npm run cli -- resources list --kind project --json
-npm run cli -- context search 'the idea from my phone' --project project-id --json
-npm run cli -- context catchup --project project-id --consumer native-session --json
-npm run cli -- mcp --project project-id --consumer native-session
+npm run cli -- resources list --kind thread --json
+npm run cli -- context search 'the idea from my phone' --json
+npm run cli -- context catchup --consumer native-session --json
+npm run cli -- mcp --consumer native-session
 ```
 
 Use `npm run cli -- help` for exact commands and source binding. Extension/connector setup is in extensions/README.md and docs/setup.md. These instructions do not install shared config into your agents automatically.

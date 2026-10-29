@@ -6,9 +6,9 @@ The existing `work` and `attach` run modes remain finite registered prompt dispa
 
 ## Enroll a native terminal
 
-Create a source (optionally under a device) and either a direct project-bound source target or a workspace target under its project. The direct source config is `{projectId,nativeTargetId}`. A workspace uses project parent and `{sourceId,nativeTargetId}`. Advertise only real `terminal.observe` and/or `terminal.control` capabilities. `terminal.attach` alone does not grant live control. Resource identities are globally scoped; a native pane such as `w1:p1` is meaningful only on its selected source/server.
+Create a source (optionally under a device) and either a direct source target or a workspace target under its source. The direct source config is `{nativeTargetId}`. A workspace uses its source as parent and `{sourceId,nativeTargetId}`. Advertise only real `terminal.observe` and/or `terminal.control` capabilities. `terminal.attach` alone does not grant live control. Resource identities are globally scoped; a native pane such as `w1:p1` is meaningful only on its selected source/server.
 
-Issue a project-scoped Anywhere token with subject equal to that source ID. Store the client connection and connector whitelist in private0600 regular files. The whitelist uses the same canonical ConnectorConfig as finite dispatch:
+Issue an Anywhere token with subject equal to that source ID. Store the client connection and connector whitelist in private0600 regular files. The whitelist uses the same canonical ConnectorConfig as finite dispatch:
 
 ```json
 {
@@ -32,14 +32,14 @@ The connector opens literal `terminal session observe|control <target> --cols N 
 
 Canonical schemas live in src/contracts/terminal.ts. Authenticated routes:
 
-- POST `/api/terminals` opens `{requestId,projectId,threadId,targetId,mode,cols,rows}`.
+- POST `/api/terminals` opens `{requestId,threadId,targetId,mode,cols,rows}`.
 - GET `/api/terminals/:id?after=N` returns session state and ordered base64 ANSI frames.
 - POST `/api/terminals/:id/input` accepts one command identity plus text or resize dimensions.
 - POST `/api/terminals/:id/close` releases the session.
 - Source-authenticated POST `/api/runtime/:sourceId/terminals/claim` grants one ephemeral lease.
 - Source-authenticated POST `/api/runtime/:sourceId/terminals/:id/exchange` carries frames and consumes a bounded command batch once.
 
-Every operation reauthenticates current token/grant, selected project/thread/source/target and enabled ancestry. The stored creator and claiming connector grants are also checked. Creator subject owns read/control; an administrator can release without inheriting control. A source token must identify its source and explicitly hold the project grant. Target aliases cannot acquire a second controller for the same native target.
+Every operation reauthenticates current token/grant, selected thread/source/target and enabled ancestry. The stored creator and claiming connector grants are also checked. Creator subject owns read/control; an administrator can release without inheriting control. Only an administrator may open a terminal; a source token must identify its source to claim it. Target aliases cannot acquire a second controller for the same native target.
 
 Sessions are memory-only, at most20,15minutes hard lifetime,30seconds viewer idle and10seconds connector heartbeat deadline. Frames have safe integer sequence numbers, a required initial full screen, strict base64, at most256KiB decoded per frame/batch,256 retained frames/2MiB ring, and bounded HTTP envelopes. Inputs are at most8192 UTF16 units,64 queued commands/64KiB UTF8. Overflow, lag, invalid frames, revocation or disconnect ends unknown; no old full screen is silently substituted. Broker/server restart invalidates all sessions and requires explicit reopen.
 

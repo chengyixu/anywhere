@@ -1,10 +1,12 @@
 """Hermetic contract tests: mock only HTTP transport and Docker process boundaries."""
+import contextlib
 import importlib.util
 import io
 import json
 from pathlib import Path
 import shutil
 import stat
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -18,6 +20,12 @@ def load(name):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def canonical_schema_bytes():
+    """The generated schemas, padded with JSON whitespace past the 64 KiB credential cap."""
+    raw = (HERE.parent.parent / "contracts/schemas.json").read_bytes()
+    return raw + b" " * max(0, 65537 - len(raw))
 
 
 class DeploymentContracts(unittest.TestCase):
@@ -127,7 +135,7 @@ class DeploymentContracts(unittest.TestCase):
             source = root / "pipe.py"
             source.write_text("class Pipe: pass\n")
             template = root / "owner.json"
-            template.write_text(json.dumps({"base_url": "http://127.0.0.1:4875", "token": "existing-token", "owner_id": "owner", "project_id": "project", "schemas_path": "/run/anywhere/schemas.json", "data_dir": "/app/backend/data/anywhere", "timeout_seconds": 300}))
+            template.write_text(json.dumps({"base_url": "http://127.0.0.1:4875", "token": "existing-token", "owner_id": "owner", "schemas_path": "/run/anywhere/schemas.json", "data_dir": "/app/backend/data/anywhere", "timeout_seconds": 300}))
             template.chmod(0o600)
             inode = (root / "private/anywhere.json").stat().st_ino
             with patch.object(provision.API, "request", request):
@@ -473,26 +481,37 @@ class HostContracts(unittest.TestCase):
             client.write_text(json.dumps({'token': 'private-owner-token'}))
             client.chmod(0o600)
             schemas = root / 'schemas.json'
-            schemas.write_bytes((HERE.parent.parent / 'contracts/schemas.json').read_bytes())
+            schemas.write_bytes(canonical_schema_bytes())
             self.assertGreater(schemas.stat().st_size, 65536)
             pipe = root / 'anywhere_pipe.py'
             pipe.write_text('class Pipe: pass\n')
-            args = SimpleNamespace(release='test-release', client_file=client, owner_id='local-owner', project_id='11111111-1111-4111-8111-111111111111', schemas_file=schemas, pipe_file=pipe, admin_email='owner@openwebui.local', admin_name='Owner')
+            args = SimpleNamespace(release='test-release', client_file=client, owner_id='local-owner', schemas_file=schemas, pipe_file=pipe, admin_email='owner@openwebui.local', admin_name='Owner')
             with patch.object(host, 'BASE', base), patch.object(host, 'preflight'):
                 host.prepare(args)
                 host.prepare(args)
             mapping = json.loads((base / 'private/anywhere.json').read_text())
             self.assertEqual(mapping['owner_id'], 'local-owner')
+            self.assertEqual(sorted(mapping), ['base_url', 'data_dir', 'openwebui_user_id', 'owner_id', 'schemas_path', 'timeout_seconds', 'token'])
             self.assertEqual(mapping['schemas_path'], '/run/anywhere/schemas.json')
             self.assertEqual((base / 'private/schemas.json').read_bytes(), schemas.read_bytes())
             self.assertTrue((base / 'current').is_symlink())
+
+    def test_prepare_cli_has_no_project_flag(self):
+        host = load('host')
+        flags = ['--release', 'r', '--client-file', 'c', '--owner-id', 'o', '--schemas-file', 's', '--pipe-file', 'p']
+        with patch.object(host, 'prepare') as prepare, patch.object(sys, 'argv', ['host.py', 'prepare', *flags]):
+            self.assertEqual(host.main(), 0)
+            self.assertFalse(hasattr(prepare.call_args.args[0], 'project_id'))
+        with patch.object(sys, 'argv', ['host.py', 'prepare', *flags, '--project-id', 'p']), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                host.main()
 
     def test_schema_reader_has_separate_bounded_regular_file_contract(self):
         host = load('host')
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             schema = root / 'schemas.json'
-            schema.write_bytes((HERE.parent.parent / 'contracts/schemas.json').read_bytes())
+            schema.write_bytes(canonical_schema_bytes())
             schema.chmod(0o600)
             self.assertEqual(host.schema_read(schema), schema.read_bytes())
             with self.assertRaises(ValueError):

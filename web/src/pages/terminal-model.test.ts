@@ -7,32 +7,30 @@ const stamp = '2026-10-15T00:00:00Z';
 function resource(id: string, kind: Resource['kind'], extras: Partial<Resource> = {}): Resource {
   return ResourceSchema.parse({ id, kind, name: id, ownerId: 'owner', revision: 1, createdAt: stamp, updatedAt: stamp, ...extras });
 }
-const project = resource('p', 'project');
-const thread = resource('t', 'thread', { parentId: 'p' });
+const thread = resource('t', 'thread');
 const device = resource('d', 'device');
-const source = resource('s', 'source', { parentId: 'd', config: { projectId: 'p', nativeTargetId: 'native' }, capabilities: ['terminal.observe'] });
-const workspace = resource('w', 'workspace', { parentId: 'p', config: { sourceId: 's', nativeTargetId: 'pane' } });
-const resources = [project, thread, device, source, workspace];
-const session = TerminalSessionSchema.parse({ id: 'terminal', projectId: 'p', threadId: 't', targetId: 's', sourceId: 's', mode: 'observe', state: 'active', cols: 80, rows: 24, cursor: 0 });
+const source = resource('s', 'source', { parentId: 'd', config: { nativeTargetId: 'native' }, capabilities: ['terminal.observe'] });
+const workspace = resource('w', 'workspace', { config: { sourceId: 's', nativeTargetId: 'pane' } });
+const resources = [thread, device, source, workspace];
+const session = TerminalSessionSchema.parse({ id: 'terminal', threadId: 't', targetId: 's', sourceId: 's', mode: 'observe', state: 'active', cols: 80, rows: 24, cursor: 0 });
 const frame = (seq: number, full = seq === 1) => ({ seq, full, width: 80, height: 24, encoding: 'ansi', bytes: 'b2s=' });
 const page = (frames = [frame(1)], cursor = frames.at(-1)?.seq ?? 0, hasMore = false) => TerminalPageSchema.parse({ session: { ...session, cursor }, frames, hasMore });
 
-test('terminal targets require explicit source capabilities and project bindings', () => {
-  assert.deepEqual(terminalTargets(resources, project, thread, 'observe').map(value => value.id), ['s', 'w']);
-  assert.deepEqual(terminalTargets(resources, project, thread, 'control'), []);
-  assert.deepEqual(terminalTargets(resources.map(value => value.id === 's' ? { ...value, config: { projectId: 'other', nativeTargetId: 'native' } } : value), project, thread, 'observe'), []);
+test('terminal targets require explicit source capabilities and native targets', () => {
+  assert.deepEqual(terminalTargets(resources, thread, 'observe').map(value => value.id), ['s', 'w']);
+  assert.deepEqual(terminalTargets(resources, thread, 'control'), []);
+  assert.deepEqual(terminalTargets(resources.map(value => value.id === 's' ? { ...value, enabled: false } : value), thread, 'observe'), []);
   // Workspaces name their own native pane; the source need not name a native pane itself.
-  assert.deepEqual(terminalTargets(resources.map(value => value.id === 's' ? { ...value, config: { nativeTargetId: '' } } : value), project, thread, 'observe').map(value => value.id), ['w']);
+  assert.deepEqual(terminalTargets(resources.map(value => value.id === 's' ? { ...value, config: { nativeTargetId: '' } } : value), thread, 'observe').map(value => value.id), ['w']);
 });
 
 test('every known ancestor, thread and source must remain enabled, owned and acyclic', () => {
   const root = resource('root', 'device', { enabled: false });
-  assert.deepEqual(terminalTargets([...resources.map(value => value.id === 'd' ? { ...value, parentId: 'root' } : value), root], project, thread, 'observe'), []);
+  assert.deepEqual(terminalTargets([...resources.map(value => value.id === 'd' ? { ...value, parentId: 'root' } : value), root], thread, 'observe'), []);
   for (const invalid of [{ enabled: false }, { config: { removed: true } }, { ownerId: 'other' }, { parentId: 's' }]) {
-    assert.deepEqual(terminalTargets(resources.map(value => value.id === 'd' ? { ...value, ...invalid } : value), project, thread, 'observe'), []);
+    assert.deepEqual(terminalTargets(resources.map(value => value.id === 'd' ? { ...value, ...invalid } : value), thread, 'observe'), []);
   }
-  assert.deepEqual(terminalTargets(resources, project, { ...thread, enabled: false }, 'observe'), []);
-  assert.deepEqual(terminalTargets(resources, project, { ...thread, parentId: 'other' }, 'observe'), []);
+  assert.deepEqual(terminalTargets(resources, { ...thread, enabled: false }, 'observe'), []);
 });
 
 test('frame pages advance only through contiguous history with an initial full frame', () => {
@@ -45,7 +43,7 @@ test('frame pages advance only through contiguous history with an initial full f
 });
 
 test('frame pages cannot switch session identity or regress the cursor', () => {
-  for (const field of ['id', 'projectId', 'threadId', 'targetId', 'sourceId', 'mode'] as const) {
+  for (const field of ['id', 'threadId', 'targetId', 'sourceId', 'mode'] as const) {
     const value = field === 'mode' ? 'control' : 'other';
     assert.throws(() => terminalPageCursor({ ...page(), session: { ...session, cursor: 1, [field]: value } }, session, 0), /TERMINAL_SESSION_MISMATCH/);
   }

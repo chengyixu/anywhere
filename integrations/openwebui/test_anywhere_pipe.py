@@ -53,7 +53,7 @@ class PipeHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.origin = f'http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}'
         self.config = {
             'base_url': self.origin, 'token': TOKEN, 'owner_id': 'owner-one',
-            'openwebui_user_id': 'web-user-one', 'project_id': 'project-one',
+            'openwebui_user_id': 'web-user-one',
             'schemas_path': str(SCHEMAS), 'data_dir': str(self.root / 'data'),
             'timeout_seconds': 3,
         }
@@ -107,12 +107,12 @@ class PipeHTTPTests(unittest.IsolatedAsyncioTestCase):
         if request.path == '/api/me':
             if self.behavior == 'redirect':
                 raise web.HTTPTemporaryRedirect('/redirect-target')
-            return web.json_response({'ownerId': 'foreign' if self.principal_behavior == 'foreign' else 'owner-one', 'subjectId': 'owner-one', 'admin': self.behavior != 'scoped', 'projectIds': ['project-one'] if self.principal_behavior == 'scoped' else []})
-        if request.path == '/api/resources/project-one':
-            return web.json_response(dict(self.resource_value({'kind': 'project', 'name': 'Personal', 'enabled': True, 'config': {}, 'capabilities': []}), id='project-one'))
+            return web.json_response({'ownerId': 'foreign' if self.principal_behavior == 'foreign' else 'owner-one', 'subjectId': 'owner-one', 'admin': self.behavior != 'scoped' and self.principal_behavior != 'non-admin'})
         if request.path == '/api/resources' and request.method == 'GET':
             return web.json_response(self.resources)
         if request.path == '/api/resources' and request.method == 'POST':
+            if 'parentId' in payload:
+                return web.json_response({'error': {'code': 'INVALID_PARENT', 'message': 'threads have no parent'}}, status=400)
             value = self.resource_value(payload)
             if self.resource_behavior != 'drop-before':
                 self.resources.append(value)
@@ -121,6 +121,8 @@ class PipeHTTPTests(unittest.IsolatedAsyncioTestCase):
                 return web.Response()
             return web.json_response(value, status=201)
         if request.path == '/api/runs' and request.method == 'POST':
+            if 'projectId' in payload:
+                return web.json_response({'error': {'code': 'INVALID_INPUT', 'message': 'unknown field'}}, status=400)
             value = self.run_value(payload)
             if self.behavior != 'run-drop-before':
                 if self.behavior == 'post-drop-after-500':
@@ -211,6 +213,20 @@ class PipeHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(x[3] == 'Bearer ' + TOKEN for x in self.requests))
         self.assertTrue(all(x['type'] == 'status' for x in self.events))
         self.assertNotIn(TOKEN, json.dumps(self.events))
+
+    async def test_thread_and_run_bodies_carry_no_project_or_parent(self):
+        self.assertEqual(await self.make_pipe().pipe(**self.args()), 'answer for first question')
+        thread = self.mutations('/api/resources')[0][2]
+        self.assertEqual(sorted(thread), ['capabilities', 'config', 'enabled', 'kind', 'name'])
+        self.assertEqual(thread['kind'], 'thread')
+        self.assertEqual(sorted(self.mutations('/api/runs')[0][2]), ['input', 'mode', 'requestId', 'threadId'])
+        self.assertFalse(any(r[0] == 'GET' and r[1].startswith('/api/resources/') for r in self.requests))
+
+    async def test_retired_project_config_key_fails_closed_before_http(self):
+        self.config['project_id'] = 'project-one'
+        self.write_config()
+        self.assertIn('CONFIGURATION', await self.make_pipe().pipe(**self.args()))
+        self.assertEqual(self.requests, [])
 
     async def test_unknown_injected_user_fails_before_http(self):
         args = self.args()
@@ -487,7 +503,7 @@ class PipeHTTPTests(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_owner_scope_and_foreign_principal_fail_before_mutation(self):
-        for value in ['foreign', 'scoped']:
+        for value in ['foreign', 'non-admin']:
             self.principal_behavior = value
             self.assertIn('OWNER_REQUIRED', await self.make_pipe().pipe(**self.args()))
         self.assertEqual(self.mutations('/api/resources'), [])

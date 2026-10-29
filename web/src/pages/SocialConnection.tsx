@@ -60,7 +60,7 @@ function ConnectionDialog({api,resource,onSaved,onClose}:Props&{onClose:()=>void
   finally{if(active.current){working.current=false;setBusy(false);}}
  }
  return <Dialog title={`${resource.name} connection`} onClose={close}><div className="editor-form">
-  <p role="status">{status}</p><p>Account login and project access are separate. Approve the sender and conversation after connecting the account.</p>
+  <p role="status">{status}</p><p>Account login and conversation access are separate. Approve the sender and conversation after connecting the account.</p>
   {error&&<Notice error>{error}</Notice>}
   <div className="resource-actions"><button disabled={busy} onClick={()=>void action('status')}>Check status</button><button disabled={busy||!resource.enabled} onClick={()=>void action('reconnect')}>Reconnect</button>{resource.config.platform==='wechat'&&<button disabled={busy} onClick={()=>void action('login')}>Start WeChat login</button>}</div>
   {login&&<><p>Pairing status: {login.status}</p>{qr&&<><img src={qr} alt="WeChat pairing QR code" width="280" height="280" style={{maxWidth:'100%',height:'auto'}}/><p>Scan with WeChat. This private pairing code expires and is cleared when you close this dialog.</p></>}

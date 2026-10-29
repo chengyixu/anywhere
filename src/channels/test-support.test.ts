@@ -48,7 +48,7 @@ export function dependencies(): ChannelDependencies & { state: MemoryChannelStat
     admit: async input => {
       const duplicate = inputs.some(v => v.connectionId === input.connectionId && v.eventId === input.eventId);
       if (!duplicate) inputs.push(input);
-      const run: Run = { id: 'run', ownerId: 'owner', projectId: 'project', threadId: 'thread', requestId: input.eventId, input: input.text, output: '', mode: 'discuss', state: 'queued', createdAt: input.occurredAt, updatedAt: input.occurredAt };
+      const run: Run = { id: 'run', ownerId: 'owner', threadId: 'thread', requestId: input.eventId, input: input.text, output: '', mode: 'discuss', state: 'queued', createdAt: input.occurredAt, updatedAt: input.occurredAt };
       return { run, duplicate };
     },
   };

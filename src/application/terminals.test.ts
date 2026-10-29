@@ -7,31 +7,30 @@ import { TerminalBroker, type TerminalCaller, type TerminalStore } from './termi
 import { TERMINAL_LIMITS, TerminalFrameSchema, TerminalInputSchema, TerminalOpenInputSchema } from '../contracts/terminal.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-const owner: Principal = { ownerId: 'owner', subjectId: 'phone', admin: false, projectIds: ['project'], grantId: 'viewer-grant' };
-const connector: Principal = { ...owner, subjectId: 'source', grantId: 'source-grant' };
+const owner: Principal = { ownerId: 'owner', subjectId: 'phone', admin: true, grantId: 'viewer-grant' };
+const connector: Principal = { ...owner, subjectId: 'source', admin: false, grantId: 'source-grant' };
 function resource(id: string, kind: Resource['kind'], extra: Partial<Resource> = {}): Resource {
   return { id, kind, ownerId: 'owner', name: id, enabled: true, config: {}, capabilities: [], revision: 1, createdAt: '2026-10-16T00:00:00.000Z', updatedAt: '2026-10-16T00:00:00.000Z', ...extra };
 }
 class MemoryTerminalStore implements TerminalStore {
   tokens = new Map<string, Principal>([[hash('viewer'), structuredClone(owner)], [hash('connector'), structuredClone(connector)]]);
   resources = new Map<string, Resource>([
-    ['project', resource('project', 'project')], ['thread', resource('thread', 'thread', { parentId: 'project' })],
+    ['thread', resource('thread', 'thread')],
     ['device', resource('device', 'device')],
     ['source', resource('source', 'source', { parentId: 'device', capabilities: ['terminal.observe', 'terminal.control'] })],
-    ['target', resource('target', 'workspace', { parentId: 'project', config: { sourceId: 'source', nativeTargetId: 'native' } })],
+    ['target', resource('target', 'workspace', { config: { sourceId: 'source', nativeTargetId: 'native' } })],
   ]);
   async authenticate(tokenHash: string) { return structuredClone(this.tokens.get(tokenHash) ?? null); }
   async getResource(p: Principal, id: string) {
     const r = this.resources.get(id);
     if (!r || r.ownerId !== p.ownerId || r.config.removed) throw new AppError('NOT_FOUND', 'Resource not found', 404);
-    if (!p.admin && r.kind === 'project' && !p.projectIds.includes(id)) throw new AppError('FORBIDDEN', 'Project grant required', 403);
     return structuredClone(r);
   }
 }
 // The real port contract, rather than an untyped mock, is the test boundary.
 const port: Pick<Store, 'authenticate' | 'getResource'> = new MemoryTerminalStore();
 void port;
-const openInput = (requestId = 'request', mode: 'observe' | 'control' = 'observe') => TerminalOpenInputSchema.parse({ requestId, projectId: 'project', threadId: 'thread', targetId: 'target', mode });
+const openInput = (requestId = 'request', mode: 'observe' | 'control' = 'observe') => TerminalOpenInputSchema.parse({ requestId, threadId: 'thread', targetId: 'target', mode });
 const frame = (seq: number, full = seq === 1, bytes = Buffer.from(`screen ${seq}`).toString('base64')) => ({ seq, full, encoding: 'ansi' as const, width: 100, height: 30, bytes });
 const errorCode = (code: string) => (error: unknown) => error instanceof AppError && error.code === code;
 function setup() {
@@ -69,7 +68,7 @@ test('open is idempotent for its creator, detects conflicts and claims its lease
 });
 
 test('unrelated same-owner caller denial cannot mutate the creator terminal',async()=>{
- const {store,broker,viewer,session}=await active();const foreign={...owner,subjectId:'other',projectIds:[],grantId:'other-grant'};store.tokens.set(hash('other'),foreign);const other={principal:foreign,tokenHash:hash('other')};
+ const {store,broker,viewer,session}=await active();const foreign={...owner,subjectId:'other',admin:false,grantId:'other-grant'};store.tokens.set(hash('other'),foreign);const other={principal:foreign,tokenHash:hash('other')};
  for(const invoke of [()=>broker.read(other,session.id),()=>broker.input(other,session.id,{commandId:'bad',text:'x'}),()=>broker.close(other,session.id)]){await assert.rejects(invoke());assert.equal((await broker.read(viewer,session.id)).session.state,'active');}
 });
 
@@ -103,7 +102,7 @@ test('observation cannot enqueue keyboard input or resize; control is unique eve
   await assert.rejects(broker.input(viewer, session.id, { commandId: 'write', text: 'x' }), errorCode('TERMINAL_CONTROL_REQUIRED'));
   await assert.rejects(broker.input(viewer, session.id, { commandId: 'resize', cols: 80, rows: 24 }), errorCode('TERMINAL_CONTROL_REQUIRED'));
   const control = await broker.open(viewer, openInput('control', 'control'));
-  store.resources.set('alias', resource('alias', 'workspace', { parentId: 'project', config: { sourceId: 'source', nativeTargetId: 'native' } }));
+  store.resources.set('alias', resource('alias', 'workspace', { config: { sourceId: 'source', nativeTargetId: 'native' } }));
   const alias = { ...openInput('alias', 'control'), targetId: 'alias' };
   const concurrent = await Promise.allSettled([broker.open(viewer, alias), broker.open(viewer, openInput('other-control', 'control'))]);
   assert.ok(concurrent.every(r => r.status === 'rejected' && errorCode('TERMINAL_CONTROL_BUSY')(r.reason)));
@@ -130,7 +129,7 @@ test('acknowledged commands do not reappear; a duplicate input command identity 
 });
 
 test('the creator token is reauthenticated during every source exchange and cannot be replaced by a new grant', async () => {
-  for (const replacement of [null, { ...owner, grantId: 'replacement-grant' }, { ...owner, projectIds: [] }]) {
+  for (const replacement of [null, { ...owner, grantId: 'replacement-grant' }, { ...owner, admin: false }]) {
     const { store, broker, viewer, source, session, task } = await active();
     if (replacement) store.tokens.set(viewer.tokenHash, replacement); else store.tokens.delete(viewer.tokenHash);
     await assert.rejects(broker.exchange(source, 'source', session.id, { lease: task.lease, afterCommand: 0, frames: [] }));
@@ -139,9 +138,9 @@ test('the creator token is reauthenticated during every source exchange and cann
   }
 });
 
-test('viewer requests use live project permissions and token grant identity, never the supplied stale principal', async () => {
+test('viewer requests use the live administrator grant and token grant identity, never the supplied stale principal', async () => {
   const { store, broker, viewer, session } = await active();
-  store.tokens.set(viewer.tokenHash, { ...owner, projectIds: [] });
+  store.tokens.set(viewer.tokenHash, { ...owner, admin: false });
   await assert.rejects(broker.read(viewer, session.id), errorCode('FORBIDDEN'));
   store.tokens.set(viewer.tokenHash, owner);
   assert.equal((await broker.read(viewer, session.id)).session.state, 'unknown');
@@ -149,13 +148,19 @@ test('viewer requests use live project permissions and token grant identity, nev
   await assert.rejects(broker.open(viewer, openInput('new')), errorCode('UNAUTHORIZED'));
 });
 
-test('connector source identity, owner and explicit project grant are mandatory; admin is not a source impersonation capability', async () => {
+test('connector source identity and owner are mandatory without any project grant; admin is not a source impersonation capability', async () => {
   const { store, broker, viewer } = setup(); await broker.open(viewer, openInput());
-  for (const p of [{ ...connector, subjectId: 'phone', admin: true }, { ...connector, ownerId: 'another' }, { ...connector, projectIds: [], admin: true }]) {
+  for (const p of [{ ...connector, subjectId: 'phone', admin: true }, { ...connector, ownerId: 'another' }]) {
     store.tokens.set(hash('bad'), p); const caller = { principal: p, tokenHash: hash('bad') };
-    if (!p.projectIds.length) assert.equal(await broker.claim(caller, 'source'), null);
-    else await assert.rejects(broker.claim(caller, 'source'));
+    await assert.rejects(broker.claim(caller, 'source'));
   }
+  assert.equal((await broker.claim({ principal: connector, tokenHash: hash('connector') }, 'source'))?.session.sourceId, 'source');
+});
+
+test('only administrator principals may open terminals; a non-admin grant is denied before any resource is read', async () => {
+  const { store, broker } = setup(); const member = { ...owner, subjectId: 'member', admin: false, grantId: 'member-grant' };
+  store.tokens.set(hash('member'), member);
+  await assert.rejects(broker.open({ principal: member, tokenHash: hash('member') }, openInput()), errorCode('FORBIDDEN'));
 });
 
 test('a lease is pinned to the claiming credential and cannot transfer to another source token', async () => {

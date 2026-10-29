@@ -7,11 +7,11 @@ import { join, resolve } from 'node:path';
 import type { AgentTools } from '../../domain/ports.js';
 import type { ContextItem, Run, SearchResult } from '../../contracts/index.js';
 
-const run: Run = { id: 'r', ownerId: 'owner', projectId: 'project', threadId: 'thread', requestId: 'req', input: 'Look up evidence.', output: '', mode: 'discuss', state: 'running', createdAt: '2026-10-14T00:00:00.000Z', updatedAt: '2026-10-14T00:00:00.000Z' };
+const run: Run = { id: 'r', ownerId: 'owner', threadId: 'thread', requestId: 'req', input: 'Look up evidence.', output: '', mode: 'discuss', state: 'running', createdAt: '2026-10-14T00:00:00.000Z', updatedAt: '2026-10-14T00:00:00.000Z' };
 const emptySearch: SearchResult = { hits: [], semantic: 'not_requested' };
 const nativeSearch = { hits: [{ agent: 'codex', sessionId: 'codex-session', source:'gateway' as const, role: 'user' as const, kind: 'text', excerpt: 'native owner context evidence' }], searched: 3, total: 3, cut: false, unread: false, notice: 'Magpie session search is lexical and only finds retained transcript text.' };
 const tools: AgentTools = { search: async () => emptySearch, fetch: async () => [] };
-const evidence: ContextItem = { id: 'evidence-id', ownerId: 'owner', projectId: 'project', threadId: 'thread', sourceId: 'source', nativeSessionId: 'native-session', archiveId: 'archive', role: 'assistant', text: '', occurredAt: run.createdAt, sequence: 1, cut: false, metadata: {} };
+const evidence: ContextItem = { id: 'evidence-id', ownerId: 'owner', threadId: 'thread', sourceId: 'source', nativeSessionId: 'native-session', archiveId: 'archive', role: 'assistant', text: '', occurredAt: run.createdAt, sequence: 1, cut: false, metadata: {} };
 
 function deferred() {
   let resolve!: () => void, reject!: (error: Error) => void;
@@ -285,7 +285,7 @@ test('Pi context_read pages original details and context_recent preserves retent
     let text = ''; for await (const chunk of req) text += chunk;
     requests.push(JSON.parse(text));
     if (requests.length <= 2) reply(res, { tool_calls: [{ index: 0, id: `read-${requests.length}`, type: 'function', function: { name: 'context_read', arguments: JSON.stringify({ id: item.id, offset: requests.length === 1 ? 0 : 2400, limit: 2400 }) } }] }, 'tool_calls');
-    else if (requests.length === 3) reply(res, { tool_calls: [{ index: 0, id: 'recent-call', type: 'function', function: { name: 'context_recent', arguments: '{"projectId":"project"}' } }] }, 'tool_calls');
+    else if (requests.length === 3) reply(res, { tool_calls: [{ index: 0, id: 'recent-call', type: 'function', function: { name: 'context_recent', arguments: '{}' } }] }, 'tool_calls');
     else reply(res, { content: 'Read original evidence pages.' });
   });
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
@@ -373,7 +373,7 @@ test('Pi resumes legacy raw memory JSONL with bounded outbound copies and remove
   const { PiAgentRunner } = await import('./runner.js');
   const { SessionManager } = await import('@earendil-works/pi-coding-agent');
   const root = await mkdtemp(resolve('src/infrastructure/pi/.test-sessions-'));
-  const threadKey = createHash('sha256').update(JSON.stringify([run.ownerId, run.projectId, run.threadId])).digest('hex');
+  const threadKey = createHash('sha256').update(JSON.stringify([run.ownerId, run.threadId])).digest('hex');
   const dir = join(root, threadKey); await mkdir(dir);
   const item = { ...evidence, text: 'old '.repeat(9000) + 'legacy-needle updated detail ' + 'tail '.repeat(8000), metadata: { timestampKind: 'observed', rawAudit: 'audit'.repeat(10000) } };
   const manager = SessionManager.create(dir, dir);
@@ -414,7 +414,7 @@ for (const boundary of ['history', 'split turn'] as const) {
       const { PiAgentRunner } = await import('./runner.js');
       const { SessionManager } = await import('@earendil-works/pi-coding-agent');
       const root = await mkdtemp(resolve('src/infrastructure/pi/.test-sessions-'));
-      const threadKey = createHash('sha256').update(JSON.stringify([run.ownerId, run.projectId, run.threadId])).digest('hex');
+      const threadKey = createHash('sha256').update(JSON.stringify([run.ownerId, run.threadId])).digest('hex');
       const dir = join(root, threadKey); await mkdir(dir);
       await writeFile(join(dir, 'settings.json'), JSON.stringify({ compaction: { keepRecentTokens: 1000 } }));
       const manager = SessionManager.create(dir, dir);
@@ -489,7 +489,7 @@ for (const stage of ['compaction hook', 'compaction HTTP', 'model HTTP'] as cons
     const { PiAgentRunner } = await import('./runner.js');
     const { SessionManager } = await import('@earendil-works/pi-coding-agent');
     const root = await mkdtemp(resolve('src/infrastructure/pi/.test-sessions-')); const sessionDir = join(root, 'sessions'), agentDir = join(root, 'agent');
-    const dir = join(sessionDir, createHash('sha256').update(JSON.stringify([run.ownerId, run.projectId, run.threadId])).digest('hex'));
+    const dir = join(sessionDir, createHash('sha256').update(JSON.stringify([run.ownerId, run.threadId])).digest('hex'));
     await mkdir(dir, { recursive: true }); await mkdir(join(agentDir, 'extensions'), { recursive: true });
     if (stage !== 'model HTTP') {
       const manager = SessionManager.create(dir, dir); const timestamp = Date.now();
@@ -618,7 +618,7 @@ test('Pi configures native compaction settings based on model context window', a
   const { PiAgentRunner } = await import('./runner.js');
   const { SessionManager } = await import('@earendil-works/pi-coding-agent');
   const root = await mkdtemp(resolve('src/infrastructure/pi/.test-sessions-'));
-  const threadKey = createHash('sha256').update(JSON.stringify([run.ownerId, run.projectId, run.threadId])).digest('hex');
+  const threadKey = createHash('sha256').update(JSON.stringify([run.ownerId, run.threadId])).digest('hex');
   const dir = join(root, threadKey); await mkdir(dir);
   // Write compaction settings BEFORE creating the runner so they take effect on session load
   await writeFile(join(dir, 'settings.json'), JSON.stringify({ compaction: { keepRecentTokens: 10000 } }));
@@ -658,7 +658,7 @@ test('Pi suppresses oldest context entries for already-oversized legacy sessions
   const { PiAgentRunner } = await import('./runner.js');
   const { SessionManager, estimateTokens } = await import('@earendil-works/pi-coding-agent');
   const root = await mkdtemp(resolve('src/infrastructure/pi/.test-sessions-'));
-  const threadKey = createHash('sha256').update(JSON.stringify([run.ownerId, run.projectId, run.threadId])).digest('hex');
+  const threadKey = createHash('sha256').update(JSON.stringify([run.ownerId, run.threadId])).digest('hex');
   const dir = join(root, threadKey); await mkdir(dir);
 
   // Pre-populate a legacy session that is already over the suppression threshold.

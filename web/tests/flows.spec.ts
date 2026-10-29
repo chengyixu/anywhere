@@ -29,16 +29,27 @@ async function boundary(page: Page, empty = false) {
   const resources = empty
     ? []
     : [
-        resource('p1', 'project', 'Research'),
-        resource('t1', 'thread', 'Plan', { parentId: 'p1' }),
+        resource('t1', 'thread', 'Plan'),
         resource('s1', 'source', 'Home Pi', {
-          config: { projectId: 'p1', nativeTargetId: 'pane-home' },
+          config: { nativeTargetId: 'pane-home' },
           capabilities: ['runtime.prompt', 'terminal.attach'],
         }),
       ];
   const runs: Run[] = [];
-  const bindings: unknown[] = [];
+  const bindings: unknown[] = [
+    {
+      id: 'b1',
+      ownerId: 'owner',
+      sourceId: 's1',
+      threadId: 't1',
+      agent: 'pi',
+      nativeSessionId: 'native-studio',
+      gatewaySessionId: 'gateway-ingested',
+      createdAt: stamp,
+    },
+  ];
   const socialBindings: unknown[] = [];
+  const tokens: unknown[] = [];
   let syncs = 0;
   let submissions = 0;
   let lastInput: unknown;
@@ -75,7 +86,6 @@ async function boundary(page: Page, empty = false) {
           ownerId: 'owner',
           subjectId: 'browser',
           admin: true,
-          projectIds: ['p1'],
         },
       });
     if (path === '/api/resources' && request.method() === 'GET')
@@ -112,17 +122,6 @@ async function boundary(page: Page, empty = false) {
     }
     if (path === '/api/bindings' && request.method() === 'GET')
       return route.fulfill({ json: bindings });
-    if (path === '/api/bindings' && request.method() === 'POST') {
-      const value = {
-        ...request.postDataJSON(),
-        id: 'b1',
-        ownerId: 'owner',
-        gatewaySessionId: 'gateway-bound',
-        createdAt: stamp,
-      };
-      bindings.push(value);
-      return route.fulfill({ status: 201, json: value });
-    }
     if (path === '/api/archive/sync') {
       syncs++;
       return route.fulfill({
@@ -136,17 +135,19 @@ async function boundary(page: Page, empty = false) {
     if (path === '/api/socials/bindings') {
       socialBindings.push(request.postDataJSON());
       const value = resource('social-binding', 'social', 'Bound conversation', {
-        parentId: 'p1',
+        parentId: request.postDataJSON().connectionId,
         config: request.postDataJSON(),
       });
       resources.push(value);
       return route.fulfill({ status: 201, json: value });
     }
-    if (path === '/api/tokens')
+    if (path === '/api/tokens') {
+      tokens.push(request.postDataJSON());
       return route.fulfill({
         status: 201,
         json: { id: 'issued-token', token: 'scoped-' + 's'.repeat(40) },
       });
+    }
     if (path.startsWith('/api/tokens/'))
       return route.fulfill({ json: { ok: true } });
     if (path === '/api/runs' && request.method() === 'GET')
@@ -180,7 +181,6 @@ async function boundary(page: Page, empty = false) {
       const item = ContextItemSchema.parse({
         id: 'c1',
         ownerId: 'owner',
-        projectId: 'p1',
         threadId: 't1',
         sourceId: 's1',
         nativeSessionId: 'native1',
@@ -206,7 +206,6 @@ async function boundary(page: Page, empty = false) {
           ContextItemSchema.parse({
             id: 'c1',
             ownerId: 'owner',
-            projectId: 'p1',
             threadId: 't1',
             sourceId: 's1',
             nativeSessionId: 'native1',
@@ -235,6 +234,7 @@ async function boundary(page: Page, empty = false) {
     runs,
     bindings,
     socialBindings,
+    tokens,
     get syncs() {
       return syncs;
     },
@@ -274,11 +274,11 @@ test('explicit runtime target, durable recovery, and session-only auth on a phon
     page.getByText('The plan is stored and ready.', { exact: true }),
   ).toBeVisible();
   expect(api.lastInput).toMatchObject({
-    projectId: 'p1',
     threadId: 't1',
     mode: 'work',
     targetId: 's1',
   });
+  expect(api.lastInput).not.toHaveProperty('projectId');
   expect(api.submissions).toBe(1);
   await page.getByRole('button', { name: 'Context', exact: true }).click();
   await page.getByRole('button', { name: 'Chat', exact: true }).click();
@@ -312,7 +312,7 @@ test('Work uses hosted Pi with no registered native runtime and Discuss never ca
   await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled();
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect(page.getByText('The plan is stored and ready.', { exact: true })).toBeVisible();
-  expect(api.lastInput).toMatchObject({ projectId: 'p1', threadId: 't1', mode: 'work' });
+  expect(api.lastInput).toMatchObject({ threadId: 't1', mode: 'work' });
   expect(api.lastInput).not.toHaveProperty('targetId');
   await expect(page.locator('.assistant-message strong')).toHaveText('Hosted Pi');
   await page.getByRole('button', { name: 'Attach', exact: true }).click();
@@ -385,7 +385,7 @@ test('resource create, edit with revision, disable, and remove use real CRUD act
   await expect(page.getByText('Office Mac', { exact: true })).toHaveCount(0);
 });
 
-test('source enrollment, session binding, archive sync, social routing, and scoped token issue are actionable', async ({
+test('source enrollment, ingested sessions, archive sync, social routing, and token issue are actionable', async ({
   page,
 }) => {
   const api = await boundary(page);
@@ -396,7 +396,7 @@ test('source enrollment, session binding, archive sync, social routing, and scop
   await page.getByLabel('Name', { exact: true }).fill('Studio Pi');
   await page
     .getByLabel('Configuration JSON')
-    .fill('{"projectId":"p1","nativeTargetId":"pane-7"}');
+    .fill('{"nativeTargetId":"pane-7"}');
   await page.getByLabel('Capabilities').fill('runtime.prompt, context.fetch');
   await page.getByRole('button', { name: 'Save source' }).click();
   expect(api.resources.find((r) => r.name === 'Studio Pi')).toMatchObject({
@@ -412,18 +412,11 @@ test('source enrollment, session binding, archive sync, social routing, and scop
   expect(
     api.resources.find((r) => r.name === 'Studio Pi')?.config.nativeTargetId,
   ).toBe('pane-9');
-  await page.getByRole('button', { name: 'Bindings', exact: true }).click();
-  await page.getByLabel('Binding source').selectOption('s1');
-  await page.getByLabel('Native session ID').fill('native-studio');
-  await page.getByLabel('Agent', { exact: true }).fill('pi');
-  await page.getByRole('button', { name: 'Bind session', exact: true }).click();
-  await expect(page.getByText('gateway-bound', { exact: true })).toBeVisible();
-  expect(api.bindings[0]).toMatchObject({
-    sourceId: 's1',
-    projectId: 'p1',
-    threadId: 't1',
-    nativeSessionId: 'native-studio',
-  });
+  await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+  await expect(page.getByText('pi / native-studio', { exact: true })).toBeVisible();
+  await expect(page.getByText('Plan · Home Pi', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Gateway session ID')).toHaveValue('gateway-ingested');
+  await expect(page.getByRole('button', { name: 'Bind session' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Sync archive', exact: true }).click();
   await expect(page.getByText('One archive is incomplete.')).toBeVisible();
   expect(api.syncs).toBe(1);
@@ -448,9 +441,9 @@ test('source enrollment, session binding, archive sync, social routing, and scop
   expect(api.socialBindings[0]).toMatchObject({
     senderId: 'sender-4',
     chatId: 'chat-8',
-    projectId: 'p1',
     threadId: 't1',
   });
+  expect(api.socialBindings[0]).not.toHaveProperty('projectId');
   await page.getByRole('button', { name: 'Access', exact: true }).click();
   await page.getByLabel('Token label').fill('Phone');
   await page.getByLabel('Subject ID').fill('phone-1');
@@ -458,6 +451,8 @@ test('source enrollment, session binding, archive sync, social routing, and scop
   await expect(page.getByLabel('Issued bearer token')).toHaveValue(
     'scoped-' + 's'.repeat(40),
   );
+  expect(api.tokens).toEqual([{ subjectId: 'phone-1', label: 'Phone' }]);
+  await expect(page.getByText('Allowed projects')).toHaveCount(0);
   await page
     .getByRole('button', { name: 'Dismiss token', exact: true })
     .click();
@@ -512,33 +507,24 @@ test('invalid auth, malformed settings, and ambiguous run acceptance show recove
   await expect(page.getByRole('alert')).toContainText('Token was revoked');
 });
 
-test('runtime selection respects project routes, workspace sources, and required native targets', async ({
+test('runtime selection respects workspace sources and required native targets', async ({
   page,
 }) => {
   const api = await boundary(page);
-  api.resources.push(resource('p2', 'project', 'Private project'));
-  api.resources.push(
-    resource('other', 'source', 'Other project runtime', {
-      config: { projectId: 'p2', nativeTargetId: 'other-native' },
-      capabilities: ['runtime.prompt'],
-    }),
-  );
   api.resources.push(
     resource('no-route', 'source', 'Incomplete runtime', {
-      config: { projectId: 'p1' },
       capabilities: ['runtime.prompt'],
     }),
   );
   api.resources.push(
-    resource('workspace', 'workspace', 'Project working copy', {
-      parentId: 'p1',
+    resource('workspace', 'workspace', 'Working copy', {
+      parentId: 's1',
       config: { sourceId: 's1', nativeTargetId: 'workspace-native' },
     }),
   );
   await connect(page);
   await page.getByRole('button', { name: 'Work', exact: true }).click();
   const target = page.getByLabel('Runtime target');
-  await expect(target.locator('option[value="other"]')).toHaveCount(0);
   await expect(target.locator('option[value="no-route"]')).toHaveCount(0);
   await expect(target.locator('option[value="workspace"]')).toHaveCount(1);
   await target.selectOption('workspace');
@@ -554,9 +540,7 @@ test('uncertain submission remains blocked across page and thread navigation', a
   page,
 }) => {
   const api = await boundary(page);
-  api.resources.push(
-    resource('t2', 'thread', 'Separate idea', { parentId: 'p1' }),
-  );
+  api.resources.push(resource('t2', 'thread', 'Separate idea'));
   await connect(page);
   await page.route('**/api/runs', async (route) =>
     route.request().method() === 'POST' ? route.abort() : route.fallback(),
@@ -691,21 +675,40 @@ test('both themes reflow and native dialogs support keyboard focus and escape', 
   });
 });
 
-test('empty authorized account can create its first project and thread without demo records', async ({
+test('threads are listed directly, most recently updated first, with no project selector', async ({
+  page,
+}) => {
+  const api = await boundary(page);
+  api.resources.push(
+    resource('t-old', 'thread', 'Old idea', {
+      updatedAt: '2026-10-01T00:00:00.000Z',
+    }),
+    resource('t-new', 'thread', 'Newest idea', {
+      updatedAt: '2026-10-20T00:00:00.000Z',
+    }),
+  );
+  await connect(page);
+  const thread = page.getByLabel('Thread', { exact: true });
+  await expect(thread).toHaveValue('t-new');
+  expect(
+    await thread.locator('option:not(:disabled)').allTextContents(),
+  ).toEqual(['Newest idea', 'Plan', 'Old idea']);
+  await expect(page.getByLabel('Project')).toHaveCount(0);
+  await expect(page.getByText('Create project')).toHaveCount(0);
+  await expect(page.getByText('Current thread')).toBeVisible();
+});
+
+test('empty authorized account can create its first thread without demo records', async ({
   page,
 }) => {
   await boundary(page, true);
   await connect(page);
   await expect(
-    page.getByText('Start with a project', { exact: true }),
+    page.getByText('Give this idea a thread', { exact: true }),
   ).toBeVisible();
-  await page
-    .getByRole('button', { name: 'Create project', exact: true })
-    .click();
-  await page.getByLabel('Project name').fill('First project');
-  await page.getByRole('button', { name: 'Save project', exact: true }).click();
   await page.getByRole('button', { name: 'New thread', exact: true }).click();
   await page.getByLabel('Thread name').fill('First idea');
+  await expect(page.getByLabel('Parent resource')).toHaveCount(0);
   await page.getByRole('button', { name: 'Save thread', exact: true }).click();
   await expect(page.getByLabel('Thread', { exact: true })).toContainText(
     'First idea',

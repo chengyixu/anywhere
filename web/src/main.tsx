@@ -54,14 +54,14 @@ function Connect({
           Anywhere
         </a>
         <div>
-          <span className="eyebrow">Your project, wherever you are</span>
+          <span className="eyebrow">Your memory, wherever you are</span>
           <h1>
             Keep the
             <br />
             conversation going.
           </h1>
           <p>
-            Bring project threads, original context, and your chosen runtimes
+            Bring your threads, original context, and your chosen runtimes
             into one workspace.
           </p>
         </div>
@@ -110,6 +110,12 @@ function Connect({
     </main>
   );
 }
+/** A thread is one conversation; list enabled threads most recently updated first. */
+function recentThreads(resources: Resource[]): Resource[] {
+  return resources
+    .filter((value) => value.kind === 'thread' && value.enabled)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
 function Workspace({
   connection,
   initialResources,
@@ -122,19 +128,10 @@ function Workspace({
   const { api, principal } = connection;
   const [resources, setResources] = useState(initialResources);
   const [page, setPage] = useState('Chat');
-  const [projectId, setProjectId] = useState(
-    initialResources.find((value) => value.kind === 'project' && value.enabled)
-      ?.id ?? '',
-  );
   const [threadId, setThreadId] = useState(
-    initialResources.find(
-      (value) =>
-        value.kind === 'thread' &&
-        value.enabled &&
-        value.parentId === projectId,
-    )?.id ?? '',
+    recentThreads(initialResources)[0]?.id ?? '',
   );
-  const [editor, setEditor] = useState<'project' | 'thread' | null>(null);
+  const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [chatThreads, setChatThreads] = useState<string[]>(
@@ -146,23 +143,12 @@ function Workspace({
         previous.includes(threadId) ? previous : [...previous, threadId],
       );
   }, [threadId]);
-  const projects = resources.filter(
-    (value) => value.kind === 'project' && value.enabled,
-  );
-  const threads = resources.filter(
-    (value) =>
-      value.kind === 'thread' && value.enabled && value.parentId === projectId,
-  );
-  const project = projects.find((value) => value.id === projectId);
+  const threads = recentThreads(resources);
   const thread = threads.find((value) => value.id === threadId);
-  useEffect(() => {
-    if (!projects.some((value) => value.id === projectId))
-      setProjectId(projects[0]?.id ?? '');
-  }, [resources, projectId]);
   useEffect(() => {
     if (!threads.some((value) => value.id === threadId))
       setThreadId(threads[0]?.id ?? '');
-  }, [resources, projectId, threadId]);
+  }, [resources, threadId]);
   function saved(value: Resource) {
     setResources((previous) => [
       ...previous.filter((item) => item.id !== value.id),
@@ -210,9 +196,9 @@ function Workspace({
             </button>
           ))}
         </nav>
-        <div className="sidebar-project">
-          <span className="workspace-label">Current project</span>
-          <strong>{project?.name ?? 'No project selected'}</strong>
+        <div className="sidebar-thread">
+          <span className="workspace-label">Current thread</span>
+          <strong>{thread?.name ?? 'No thread selected'}</strong>
           <p>
             {threads.length} {threads.length === 1 ? 'thread' : 'threads'}
           </p>
@@ -224,7 +210,7 @@ function Workspace({
           <div>
             <strong>{principal.subjectId}</strong>
             <small>
-              {principal.admin ? 'Administrator' : 'Project access'}
+              {principal.admin ? 'Administrator' : 'Standard access'}
             </small>
           </div>
           <button className="quiet disconnect" onClick={onDisconnect}>
@@ -249,7 +235,7 @@ function Workspace({
                 {page === 'Chat'
                   ? 'Conversation'
                   : page === 'Context'
-                    ? 'Project context'
+                    ? 'Context'
                     : 'Settings'}
               </h1>
               <p>
@@ -269,32 +255,11 @@ function Workspace({
             </button>
           </div>
           {error && <Notice error>{error}</Notice>}
-          <section className="scope-bar" aria-label="Conversation scope">
-            <Field label="Project">
-              <select
-                value={projectId}
-                onChange={(event) => setProjectId(event.target.value)}
-              >
-                <option value="" disabled>
-                  Select a project
-                </option>
-                {projects.map((value) => (
-                  <option value={value.id} key={value.id}>
-                    {value.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            {principal.admin && (
-              <button className="quiet" onClick={() => setEditor('project')}>
-                Create project
-              </button>
-            )}
+          <section className="scope-bar" aria-label="Conversation">
             <Field label="Thread">
               <select
                 value={threadId}
                 onChange={(event) => setThreadId(event.target.value)}
-                disabled={!projectId}
               >
                 <option value="" disabled>
                   Select a thread
@@ -307,47 +272,30 @@ function Workspace({
               </select>
             </Field>
             {principal.admin && (
-              <button
-                className="quiet"
-                disabled={!projectId}
-                onClick={() => setEditor('thread')}
-              >
+              <button className="quiet" onClick={() => setCreating(true)}>
                 New thread
               </button>
             )}
           </section>
-          {page === 'Chat' &&
-            (!project ? (
-              <Empty title="Start with a project">
-                <p>
-                  {principal.admin
-                    ? 'Create a project to collect your conversations and shared context.'
-                    : 'Ask your administrator for access to an enabled project.'}
-                </p>
-              </Empty>
-            ) : !thread ? (
-              <Empty title="Give this idea a thread">
-                <p>
-                  {principal.admin
-                    ? 'Create a thread above to start the conversation.'
-                    : 'Ask your administrator to create a thread for this project.'}
-                </p>
-              </Empty>
-            ) : null)}
+          {page === 'Chat' && !thread && (
+            <Empty title="Give this idea a thread">
+              <p>
+                {principal.admin
+                  ? 'Create a thread above to start the conversation.'
+                  : 'Ask your administrator to create a thread.'}
+              </p>
+            </Empty>
+          )}
           {chatThreads.map((id) => {
             const item = resources.find(
               (value) =>
                 value.id === id && value.kind === 'thread' && value.enabled,
             );
-            const parent = projects.find(
-              (value) => value.id === item?.parentId,
-            );
-            return item && parent ? (
+            return item ? (
               <div hidden={page !== 'Chat' || threadId !== id} key={id}>
                 <Chat
                   api={api}
                   resources={resources}
-                  project={parent}
                   thread={item}
                   visible={page === 'Chat' && threadId === id}
                 />
@@ -355,19 +303,13 @@ function Workspace({
             ) : null;
           })}
           {page === 'Context' && (
-            <Context
-              key={projectId}
-              api={api}
-              projectId={projectId}
-              resources={resources}
-            />
+            <Context api={api} resources={resources} />
           )}
           {page === 'Settings' && (
             <Settings
               api={api}
               principal={principal}
               resources={resources}
-              projectId={projectId}
               threadId={threadId}
               health={connection.health}
               healthError={connection.healthError}
@@ -385,24 +327,17 @@ function Workspace({
           <span>Anywhere core {api.origin || 'on this origin'}</span>
         </footer>
       </div>
-      {editor && (
-        <Dialog
-          title={editor === 'project' ? 'Create project' : 'New thread'}
-          onClose={() => setEditor(null)}
-        >
+      {creating && (
+        <Dialog title="New thread" onClose={() => setCreating(false)}>
           <ResourceEditor
             api={api}
-            kind={editor}
+            kind="thread"
             resources={resources}
-            parentId={editor === 'thread' ? projectId : undefined}
-            onCancel={() => setEditor(null)}
+            onCancel={() => setCreating(false)}
             onSaved={(value) => {
               saved(value);
-              if (value.kind === 'project') {
-                setProjectId(value.id);
-                setThreadId('');
-              } else setThreadId(value.id);
-              setEditor(null);
+              setThreadId(value.id);
+              setCreating(false);
             }}
           />
         </Dialog>

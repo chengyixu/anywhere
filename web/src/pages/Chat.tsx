@@ -35,13 +35,11 @@ function AttachmentDetails({ attachment }: { attachment: Attachment }) {
 export function Chat({
   api,
   resources,
-  project,
   thread,
   visible,
 }: {
   api: AnywhereApi;
   resources: Resource[];
-  project: Resource;
   thread: Resource;
   visible: boolean;
 }) {
@@ -105,9 +103,9 @@ export function Chat({
     setHistoricalFiles({});
     setRequestedHistoricalIds([]);
     setDownloadErrors({});
-  }, [api, project.id, thread.id]);
+  }, [api, thread.id]);
   const allHistoricalIds = [...new Set(runs
-    .filter(run => run.projectId === project.id && run.threadId === thread.id)
+    .filter(run => run.threadId === thread.id)
     .flatMap(run => run.attachmentIds ?? []))];
   const visibleHistoricalIds = [...new Set([
     ...allHistoricalIds.slice(-historicalFileLimit),
@@ -122,7 +120,7 @@ export function Chat({
     for (const id of historyCache.current.keys())
       if (!retained.has(id)) historyCache.current.delete(id);
     setHistoricalFiles(Object.fromEntries(historyCache.current));
-    const scope = { projectId: project.id, threadId: thread.id };
+    const scope = { threadId: thread.id };
     async function hydrate() {
       // Keep historical metadata requests sequential; original bytes load only on a download click.
       for (const id of ids) {
@@ -142,7 +140,7 @@ export function Chat({
     }
     void hydrate();
     return () => controller.abort();
-  }, [api, project.id, thread.id, visible, historicalIds, historyRetry]);
+  }, [api, thread.id, visible, historicalIds, historyRetry]);
   useEffect(() => {
     setDownloads({});
     return () => {
@@ -256,10 +254,6 @@ export function Chat({
       value.kind === 'workspace'
         ? resources.find((item) => item.id === value.config.sourceId)
         : value;
-    const inProject =
-      value.kind === 'workspace'
-        ? value.parentId === project.id
-        : value.kind === 'source' && value.config.projectId === project.id;
     const parentEnabled = (item: Resource): boolean => {
       const parent = resources.find(
         (candidate) => candidate.id === item.parentId,
@@ -267,7 +261,6 @@ export function Chat({
       return !parent || parent.enabled;
     };
     return (
-      inProject &&
       source?.kind === 'source' &&
       source.enabled &&
       parentEnabled(value) &&
@@ -285,7 +278,7 @@ export function Chat({
   ]).success;
   async function upload(files: File[]) {
     if (!files.length || loading || busy || pending || uploadLock.current) return;
-    const scope = { projectId: project.id, threadId: thread.id };
+    const scope = { threadId: thread.id };
     setUploadError('');
     try {
       RunInputSchema.shape.attachmentIds.parse([
@@ -329,7 +322,6 @@ export function Chat({
     setError('');
     setNotice('');
     const value: RunInput = {
-      projectId: project.id,
       threadId: thread.id,
       input: input.trim(),
       mode,
@@ -403,12 +395,11 @@ export function Chat({
     <section className="chat-panel" aria-label="Thread conversation">
       <div className="thread-heading">
         <div>
-          <span className="eyebrow">{project.name}</span>
           <h2>{thread.name}</h2>
         </div>
         <div><button className="secondary" onClick={()=>setShowTerminal(true)}>Open terminal</button><span className="badge">Hosted Pi</span></div>
       </div>
-      {showTerminal&&<Dialog title="Native terminal" onClose={()=>setShowTerminal(false)}><Terminal api={api} resources={resources} project={project} thread={thread}/></Dialog>}
+      {showTerminal&&<Dialog title="Native terminal" onClose={()=>setShowTerminal(false)}><Terminal api={api} resources={resources} thread={thread}/></Dialog>}
       <div className="conversation">
         {loading ? (
           <div role="status" className="loading-lines">
@@ -417,8 +408,8 @@ export function Chat({
         ) : runs.length === 0 ? (
           <Empty title="What’s on your mind?">
             <p>
-              Start a conversation in this thread. Shared context stays with the
-              project.
+              Start a conversation in this thread. Shared context is available
+              across all your threads.
             </p>
           </Empty>
         ) : (

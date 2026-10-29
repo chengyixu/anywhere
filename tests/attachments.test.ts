@@ -8,8 +8,8 @@ import { AttachmentStore } from '../src/infrastructure/attachments/index.js';
 import type { Attachment, Principal, Resource } from '../src/contracts/index.js';
 import type { Extractor } from '../src/infrastructure/attachments/extractor.js';
 
-const principal: Principal = { ownerId: 'owner', subjectId: 'user', admin: true, projectIds: [] };
-const input = { projectId: 'project', threadId: 'thread', name: 'note.pdf', mimeType: 'application/pdf' as const };
+const principal: Principal = { ownerId: 'owner', subjectId: 'user', admin: true };
+const input = { threadId: 'thread', name: 'note.pdf', mimeType: 'application/pdf' as const };
 
 async function fixture(extractor?: Extractor, extractionTimeoutMs?: number) {
   const root = await mkdtemp(join(tmpdir(), 'anywhere-attachment-test-'));
@@ -18,7 +18,7 @@ async function fixture(extractor?: Extractor, extractionTimeoutMs?: number) {
   const pool = {
     async query(sql: string, values?: unknown[]) {
       if (sql.startsWith('INSERT')) {
-        const value = values?.[4] as Attachment;
+        const value = values?.[3] as Attachment;
         rows.set(value.id, JSON.parse(JSON.stringify(value)) as Attachment);
         if (state.insertOutcomeUnknown) throw new Error('connection lost after insert');
       }
@@ -33,7 +33,7 @@ async function fixture(extractor?: Extractor, extractionTimeoutMs?: number) {
     async getResource(p: Principal, id: string) {
       state.scopePrincipals.push(p);
       if (p.ownerId !== principal.ownerId) throw new Error('Forbidden');
-      return { id, kind: id === 'project' ? 'project' : 'thread', parentId: id === 'thread' ? 'project' : undefined, enabled: state.enabled } as Resource;
+      return { id, kind: 'thread', enabled: state.enabled } as Resource;
     },
   };
   return { root, rows, state, files: new AttachmentStore({ pool, store, root, extractor, extractionTimeoutMs }), cleanup: () => rm(root, { recursive: true, force: true }) };
@@ -138,12 +138,12 @@ test('expired submitting credentials after extraction prevent metadata insertion
 });
 
 test('refreshed submitting principal is used for post extraction scope and cannot change owners', async () => {
-  const current = { ...principal, subjectId: 'refreshed-user', admin: false, projectIds: ['project'], grantId: 'current-grant' };
+  const current = { ...principal, subjectId: 'refreshed-user', admin: false, grantId: 'current-grant' };
   const f = await fixture({ async extract() { return { text: 'content', extractionInfo: { method: 'pdf', truncated: false } }; } });
   try {
     const file = await f.files.create(principal, input, Buffer.from('%PDF-1.4\nbytes'), { authorize: async () => current });
     assert.equal(file.ownerId, principal.ownerId);
-    assert.deepEqual(f.state.scopePrincipals.slice(-2), [current, current]);
+    assert.deepEqual(f.state.scopePrincipals, [principal, current], 'admission is scoped again with the refreshed principal');
     const before = await readdir(f.root);
     await assert.rejects(f.files.create(principal, input, Buffer.from('%PDF-1.4\nbytes'), { authorize: async () => ({ ...current, ownerId: 'different-owner' }) }), /owner/i);
     assert.equal(f.rows.size, 1);

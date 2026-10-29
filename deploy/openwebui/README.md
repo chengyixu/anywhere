@@ -4,7 +4,7 @@ This directory owns one official Open WebUI v0.12.4 service on your server. The 
 
 The dedicated base is `/opt/openwebui` mode0700 with marker `deployment-owner` containing `openwebui-anywhere-20261028`. `private/`, `data/`, `releases/` and `backups/` remain separate. Session key, local admin login, Anywhere mapping and generated canonical schema live in `private/`. Never print those files or run Compose config with env resolution in logs. The image/runtime must contain aiohttp3.14.5, pydantic2.13.4 and jsonschema4.26.0. Runtime pip/frontmatter requirements are disabled. `seed-cache` fails before startup if those dependencies are missing; an inspected pinned image layer would then be required, with no runtime installation.
 
-Preparation accepts an existing protected Anywhere admin client JSON and the real existing project ID. Owner IDs follow the canonical arbitrary identifier contract, including `local-owner`. The login identifier defaults to `owner@openwebui.local`; it is local application configuration and sends no email. The password and stable session key are generated once and kept mode0600 outside releases.
+Preparation accepts an existing protected Anywhere admin client JSON. Owner IDs follow the canonical arbitrary identifier contract, including `local-owner`. The login identifier defaults to `owner@openwebui.local`; it is local application configuration and sends no email. The password and stable session key are generated once and kept mode0600 outside releases.
 
 Run the following on the authorized host after staging the reviewed source in a private task directory. Substitute paths to the staged client/schema/Pipe and a fresh release name; do not paste secret values into arguments:
 
@@ -14,7 +14,6 @@ python3 -I deploy/openwebui/host.py prepare \
   --release '<release-name>' \
   --client-file '<existing protected admin client JSON>' \
   --owner-id local-owner \
-  --project-id '<existing project UUID>' \
   --schemas-file contracts/schemas.json \
   --pipe-file integrations/openwebui/anywhere_pipe.py
 python3 -I /opt/openwebui/current/host.py seed-cache

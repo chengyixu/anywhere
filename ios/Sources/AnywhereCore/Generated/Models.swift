@@ -70,7 +70,6 @@ public struct ArchiveSyncResult: Codable, Sendable, Equatable {
 }
 
 public struct Attachment: Codable, Sendable, Equatable {
-    public var projectId: String
     public var threadId: String
     public var name: String
     public var mimeType: String
@@ -83,8 +82,7 @@ public struct Attachment: Codable, Sendable, Equatable {
     public var extraction: String
     public var extractionInfo: AttachmentExtractionInfo?
 
-    public init(projectId: String, threadId: String, name: String, mimeType: String, id: String, ownerId: String, size: Int, sha256: String, createdAt: String, text: String? = nil, extraction: String, extractionInfo: AttachmentExtractionInfo? = nil) {
-        self.projectId = projectId
+    public init(threadId: String, name: String, mimeType: String, id: String, ownerId: String, size: Int, sha256: String, createdAt: String, text: String? = nil, extraction: String, extractionInfo: AttachmentExtractionInfo? = nil) {
         self.threadId = threadId
         self.name = name
         self.mimeType = mimeType
@@ -112,13 +110,11 @@ public struct AttachmentExtractionInfo: Codable, Sendable, Equatable {
 }
 
 public struct AttachmentInput: Codable, Sendable, Equatable {
-    public var projectId: String
     public var threadId: String
     public var name: String
     public var mimeType: String
 
-    public init(projectId: String, threadId: String, name: String, mimeType: String) {
-        self.projectId = projectId
+    public init(threadId: String, name: String, mimeType: String) {
         self.threadId = threadId
         self.name = name
         self.mimeType = mimeType
@@ -128,9 +124,8 @@ public struct AttachmentInput: Codable, Sendable, Equatable {
 public struct ContextItem: Codable, Sendable, Equatable {
     public var id: String
     public var ownerId: String
-    public var projectId: String
     public var threadId: String
-    public var sourceId: String
+    public var sourceId: String?
     public var nativeSessionId: String
     public var archiveId: String
     public var role: String
@@ -140,10 +135,9 @@ public struct ContextItem: Codable, Sendable, Equatable {
     public var cut: Bool
     public var metadata: [String: JSONValue]
 
-    public init(id: String, ownerId: String, projectId: String, threadId: String, sourceId: String, nativeSessionId: String, archiveId: String, role: String, text: String, occurredAt: String, sequence: Int, cut: Bool, metadata: [String: JSONValue]) {
+    public init(id: String, ownerId: String, threadId: String, sourceId: String? = nil, nativeSessionId: String, archiveId: String, role: String, text: String, occurredAt: String, sequence: Int, cut: Bool, metadata: [String: JSONValue]) {
         self.id = id
         self.ownerId = ownerId
-        self.projectId = projectId
         self.threadId = threadId
         self.sourceId = sourceId
         self.nativeSessionId = nativeSessionId
@@ -170,12 +164,10 @@ public struct ContextPage: Codable, Sendable, Equatable {
 }
 
 public struct CursorAck: Codable, Sendable, Equatable {
-    public var projectId: String
     public var consumer: String
     public var through: Int
 
-    public init(projectId: String, consumer: String, through: Int) {
-        self.projectId = projectId
+    public init(consumer: String, through: Int) {
         self.consumer = consumer
         self.through = through
     }
@@ -220,32 +212,6 @@ public struct Health: Codable, Sendable, Equatable {
         self.agent = agent
         self.archive = archive
         self.embeddings = embeddings
-    }
-}
-
-public struct HistoryAdoptInput: Codable, Sendable, Equatable {
-    public var sourceId: String
-    public var projectId: String
-    public var threadId: String
-    public var agent: String
-    public var sessionId: String
-
-    public init(sourceId: String, projectId: String, threadId: String, agent: String, sessionId: String) {
-        self.sourceId = sourceId
-        self.projectId = projectId
-        self.threadId = threadId
-        self.agent = agent
-        self.sessionId = sessionId
-    }
-}
-
-public struct HistoryAdoptResult: Codable, Sendable, Equatable {
-    public var binding: SessionBinding
-    public var sync: ArchiveSyncResult
-
-    public init(binding: SessionBinding, sync: ArchiveSyncResult) {
-        self.binding = binding
-        self.sync = sync
     }
 }
 
@@ -349,18 +315,6 @@ public struct MagpieContextSearch: Codable, Sendable, Equatable {
     }
 }
 
-public struct NativeHistoryAdoptInput: Codable, Sendable, Equatable {
-    public var nativeWorkspaceId: String
-    public var agent: String
-    public var sessionId: String
-
-    public init(nativeWorkspaceId: String, agent: String, sessionId: String) {
-        self.nativeWorkspaceId = nativeWorkspaceId
-        self.agent = agent
-        self.sessionId = sessionId
-    }
-}
-
 public struct Ok: Codable, Sendable, Equatable {
     public var ok: Bool
 
@@ -373,14 +327,12 @@ public struct Principal: Codable, Sendable, Equatable {
     public var ownerId: String
     public var subjectId: String
     public var admin: Bool
-    public var projectIds: [String]
     public var grantId: String?
 
-    public init(ownerId: String, subjectId: String, admin: Bool, projectIds: [String], grantId: String? = nil) {
+    public init(ownerId: String, subjectId: String, admin: Bool, grantId: String? = nil) {
         self.ownerId = ownerId
         self.subjectId = subjectId
         self.admin = admin
-        self.projectIds = projectIds
         self.grantId = grantId
     }
 }
@@ -468,7 +420,6 @@ public struct ResourceUpdate: Codable, Sendable, Equatable {
 public struct Run: Codable, Sendable, Equatable {
     public var id: String
     public var ownerId: String
-    public var projectId: String
     public var threadId: String
     public var requestId: String
     public var input: String
@@ -481,10 +432,9 @@ public struct Run: Codable, Sendable, Equatable {
     public var createdAt: String
     public var updatedAt: String
 
-    public init(id: String, ownerId: String, projectId: String, threadId: String, requestId: String, input: String, output: String, mode: String, targetId: String? = nil, attachmentIds: [String]? = nil, state: String, error: String? = nil, createdAt: String, updatedAt: String) {
+    public init(id: String, ownerId: String, threadId: String, requestId: String, input: String, output: String, mode: String, targetId: String? = nil, attachmentIds: [String]? = nil, state: String, error: String? = nil, createdAt: String, updatedAt: String) {
         self.id = id
         self.ownerId = ownerId
-        self.projectId = projectId
         self.threadId = threadId
         self.requestId = requestId
         self.input = input
@@ -500,7 +450,6 @@ public struct Run: Codable, Sendable, Equatable {
 }
 
 public struct RunInput: Codable, Sendable, Equatable {
-    public var projectId: String
     public var threadId: String
     public var input: String
     public var requestId: String
@@ -508,8 +457,7 @@ public struct RunInput: Codable, Sendable, Equatable {
     public var targetId: String?
     public var attachmentIds: [String]?
 
-    public init(projectId: String, threadId: String, input: String, requestId: String, mode: String, targetId: String? = nil, attachmentIds: [String]? = nil) {
-        self.projectId = projectId
+    public init(threadId: String, input: String, requestId: String, mode: String, targetId: String? = nil, attachmentIds: [String]? = nil) {
         self.threadId = threadId
         self.input = input
         self.requestId = requestId
@@ -561,13 +509,11 @@ public struct SearchHit: Codable, Sendable, Equatable {
 
 public struct SearchQuery: Codable, Sendable, Equatable {
     public var query: String
-    public var projectId: String?
     public var limit: Int
     public var mode: String
 
-    public init(query: String, projectId: String? = nil, limit: Int, mode: String) {
+    public init(query: String, limit: Int, mode: String) {
         self.query = query
-        self.projectId = projectId
         self.limit = limit
         self.mode = mode
     }
@@ -586,42 +532,24 @@ public struct SearchResult: Codable, Sendable, Equatable {
 }
 
 public struct SessionBinding: Codable, Sendable, Equatable {
-    public var sourceId: String
-    public var projectId: String
+    public var id: String
+    public var ownerId: String
+    public var sourceId: String?
     public var threadId: String
     public var agent: String
     public var nativeSessionId: String
-    public var id: String
-    public var ownerId: String
     public var gatewaySessionId: String
     public var createdAt: String
 
-    public init(sourceId: String, projectId: String, threadId: String, agent: String, nativeSessionId: String, id: String, ownerId: String, gatewaySessionId: String, createdAt: String) {
-        self.sourceId = sourceId
-        self.projectId = projectId
-        self.threadId = threadId
-        self.agent = agent
-        self.nativeSessionId = nativeSessionId
+    public init(id: String, ownerId: String, sourceId: String? = nil, threadId: String, agent: String, nativeSessionId: String, gatewaySessionId: String, createdAt: String) {
         self.id = id
         self.ownerId = ownerId
-        self.gatewaySessionId = gatewaySessionId
-        self.createdAt = createdAt
-    }
-}
-
-public struct SessionBindingInput: Codable, Sendable, Equatable {
-    public var sourceId: String
-    public var projectId: String
-    public var threadId: String
-    public var agent: String
-    public var nativeSessionId: String
-
-    public init(sourceId: String, projectId: String, threadId: String, agent: String, nativeSessionId: String) {
         self.sourceId = sourceId
-        self.projectId = projectId
         self.threadId = threadId
         self.agent = agent
         self.nativeSessionId = nativeSessionId
+        self.gatewaySessionId = gatewaySessionId
+        self.createdAt = createdAt
     }
 }
 
@@ -631,17 +559,15 @@ public struct SocialBindingInput: Codable, Sendable, Equatable {
     public var chatId: String
     public var topicId: String?
     public var topicKind: String?
-    public var projectId: String
     public var threadId: String
     public var execution: SocialExecution?
 
-    public init(connectionId: String, senderId: String, chatId: String, topicId: String? = nil, topicKind: String? = nil, projectId: String, threadId: String, execution: SocialExecution? = nil) {
+    public init(connectionId: String, senderId: String, chatId: String, topicId: String? = nil, topicKind: String? = nil, threadId: String, execution: SocialExecution? = nil) {
         self.connectionId = connectionId
         self.senderId = senderId
         self.chatId = chatId
         self.topicId = topicId
         self.topicKind = topicKind
-        self.projectId = projectId
         self.threadId = threadId
         self.execution = execution
     }
@@ -765,16 +691,14 @@ public typealias TerminalInput = JSONValue
 
 public struct TerminalOpenInput: Codable, Sendable, Equatable {
     public var requestId: String
-    public var projectId: String
     public var threadId: String
     public var targetId: String
     public var mode: String
     public var cols: Int
     public var rows: Int
 
-    public init(requestId: String, projectId: String, threadId: String, targetId: String, mode: String, cols: Int, rows: Int) {
+    public init(requestId: String, threadId: String, targetId: String, mode: String, cols: Int, rows: Int) {
         self.requestId = requestId
-        self.projectId = projectId
         self.threadId = threadId
         self.targetId = targetId
         self.mode = mode
@@ -797,7 +721,6 @@ public struct TerminalPage: Codable, Sendable, Equatable {
 
 public struct TerminalSession: Codable, Sendable, Equatable {
     public var id: String
-    public var projectId: String
     public var threadId: String
     public var targetId: String
     public var sourceId: String
@@ -808,9 +731,8 @@ public struct TerminalSession: Codable, Sendable, Equatable {
     public var cursor: Int
     public var error: String?
 
-    public init(id: String, projectId: String, threadId: String, targetId: String, sourceId: String, mode: String, state: String, cols: Int, rows: Int, cursor: Int, error: String? = nil) {
+    public init(id: String, threadId: String, targetId: String, sourceId: String, mode: String, state: String, cols: Int, rows: Int, cursor: Int, error: String? = nil) {
         self.id = id
-        self.projectId = projectId
         self.threadId = threadId
         self.targetId = targetId
         self.sourceId = sourceId
@@ -839,12 +761,10 @@ public struct TerminalTask: Codable, Sendable, Equatable {
 
 public struct TokenInput: Codable, Sendable, Equatable {
     public var subjectId: String
-    public var projectIds: [String]
     public var label: String
 
-    public init(subjectId: String, projectIds: [String], label: String) {
+    public init(subjectId: String, label: String) {
         self.subjectId = subjectId
-        self.projectIds = projectIds
         self.label = label
     }
 }

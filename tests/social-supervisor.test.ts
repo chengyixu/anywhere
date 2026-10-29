@@ -3,8 +3,8 @@ import type { Principal, Resource, Run } from '../src/contracts/index.js';
 import type { SendOutcome, SendRequest } from '../src/channels/types.js';
 import { createSocialSupervisor } from '../src/infrastructure/channel-state/supervisor.js';
 
-const principal:Principal={ownerId:'o',subjectId:'system',admin:true,projectIds:[]};
-const failedRun:Run={id:'hosted-failure',ownerId:'o',projectId:'p',threadId:'t',requestId:'req',input:'private-user-input',output:'',mode:'work',state:'failed',createdAt:'2026-10-16T00:00:00Z',updatedAt:'2026-10-16T00:00:00Z'};
+const principal:Principal={ownerId:'o',subjectId:'system',admin:true};
+const failedRun:Run={id:'hosted-failure',ownerId:'o',threadId:'t',requestId:'req',input:'private-user-input',output:'',mode:'work',state:'failed',createdAt:'2026-10-16T00:00:00Z',updatedAt:'2026-10-16T00:00:00Z'};
 
 async function deliverRun(run:Run,outcome:SendOutcome|Error={state:'accepted',externalIds:['receipt']}){
  const sent:SendRequest[]=[],finished:unknown[][]=[];
@@ -95,9 +95,9 @@ test('social supervisor preserves delivery outcomes and never retries a thrown s
 
 test('social supervisor filters configured connections and preserves ambiguous delivery',async()=>{
   const {createSocialSupervisor}=await import('../src/infrastructure/channel-state/supervisor.js');
-  const p:Principal={ownerId:'o',subjectId:'system',admin:true,projectIds:[]};
+  const p:Principal={ownerId:'o',subjectId:'system',admin:true};
   const resource:Resource={id:'c',ownerId:'o',kind:'social',name:'bot',enabled:true,config:{platform:'telegram',credentialRef:'BOT'},capabilities:[],revision:1,createdAt:'2026-10-14T00:00:00.000Z',updatedAt:'2026-10-14T00:00:00.000Z'};
-  const run:Run={id:'r',ownerId:'o',projectId:'p',threadId:'t',requestId:'req',input:'hello',output:'answer',mode:'discuss',state:'completed',createdAt:resource.createdAt,updatedAt:resource.updatedAt};
+  const run:Run={id:'r',ownerId:'o',threadId:'t',requestId:'req',input:'hello',output:'answer',mode:'discuss',state:'completed',createdAt:resource.createdAt,updatedAt:resource.updatedAt};
   let taken=false;const results:unknown[]=[];const configs:Resource[][]=[];
   const manager={async reconcile(r:Resource[]){configs.push(r);return[];},status(){return[];},async send(_id:string,request:unknown){assert.deepEqual(request,{deliveryId:'d',senderId:'sender',chatId:'chat',text:'answer'});return{state:'unknown' as const,externalIds:[],code:'SEND_UNKNOWN'};},async stop(){}};
   const service={async listResources(who:Principal){assert.deepEqual(who,p);return[resource];},async pendingDeliveries(){if(taken)return[];taken=true;return[{id:'d',connectionId:'c',chatId:'chat',run,replyState:{senderId:'sender'}}];},async finishDelivery(...args:unknown[]){results.push(args);}};

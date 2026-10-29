@@ -12,41 +12,15 @@ public enum ResourceSelection {
             current = parent
         }
     }
-    public static func bindingSources(_ resources: [Resource], principal: Principal) -> [Resource] {
-        resources.filter { source in
-            guard source.kind == "source", source.ownerId == principal.ownerId,
-                  principal.admin || source.id == principal.subjectId else { return false }
-            var current = source
-            var visited = Set<String>()
-            while true {
-                guard current.enabled, visited.insert(current.id).inserted else { return false }
-                guard let parentID = current.parentId else { return true }
-                guard let parent = resources.first(where: { $0.id == parentID && $0.ownerId == source.ownerId }) else {
-                    // Scoped source credentials cannot always read their device ancestor.
-                    // The core remains responsible for enforcing its effective state at binding time.
-                    return !principal.admin && source.id == principal.subjectId
-                }
-                current = parent
-            }
-        }
-    }
-    public static func runtimeTargets(_ resources: [Resource], projectID: String, mode: String) -> [Resource] {
-        let project = resources.first(where: { $0.id == projectID })
-        if let project, project.kind != "project" || !isEffectivelyEnabled(project, in: resources) { return [] }
+    public static func runtimeTargets(_ resources: [Resource], mode: String) -> [Resource] {
         let capability = mode == "attach" ? "terminal.attach" : "runtime.prompt"
         return resources.filter { target in
-            guard project == nil || target.ownerId == project?.ownerId,
-                  isEffectivelyEnabled(target, in: resources), let nativeTarget = target.config["nativeTargetId"]?.stringValue, !nativeTarget.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-            if target.kind == "source" {
-                if let parent = resources.first(where: { $0.id == target.parentId }), parent.kind == "project", parent.id != projectID { return false }
-                return target.config["projectId"]?.stringValue == projectID && target.capabilities.contains(capability)
-            }
-            guard target.kind == "workspace", target.parentId == projectID,
-                  target.capabilities.isEmpty || target.capabilities.contains(capability),
+            guard ["source", "workspace"].contains(target.kind), isEffectivelyEnabled(target, in: resources),
+                  let nativeTarget = target.config["nativeTargetId"]?.stringValue, !nativeTarget.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            if target.kind == "source" { return target.capabilities.contains(capability) }
+            guard target.capabilities.isEmpty || target.capabilities.contains(capability),
                   let sourceID = target.config["sourceId"]?.stringValue,
-                  let source = resources.first(where: { $0.id == sourceID && $0.ownerId == target.ownerId && $0.kind == "source" }),
-                  source.config["projectId"] == nil || source.config["projectId"]?.stringValue == projectID else { return false }
-            if let parent = resources.first(where: { $0.id == source.parentId }), parent.kind == "project", parent.id != projectID { return false }
+                  let source = resources.first(where: { $0.id == sourceID && $0.ownerId == target.ownerId && $0.kind == "source" }) else { return false }
             return isEffectivelyEnabled(source, in: resources) && source.capabilities.contains(capability)
         }
     }
@@ -60,10 +34,10 @@ public enum SocialExecutionConfiguration {
         if fields["mode"] == nil { fields["mode"] = .string("discuss") }
         return try JSONDecoder().decode(SocialExecution.self, from: JSONEncoder().encode(JSONValue.object(fields)))
     }
-    public static func validated(_ execution: SocialExecution?, projectID: String, resources: [Resource]) throws -> SocialExecution {
+    public static func validated(_ execution: SocialExecution?, resources: [Resource]) throws -> SocialExecution {
         let execution = execution ?? SocialExecution(mode: "discuss")
         try validateShape(execution)
-        if execution.mode == "work", let targetID = execution.targetId, !ResourceSelection.runtimeTargets(resources, projectID: projectID, mode: "work").contains(where: { $0.id == targetID }) {
+        if execution.mode == "work", let targetID = execution.targetId, !ResourceSelection.runtimeTargets(resources, mode: "work").contains(where: { $0.id == targetID }) {
             throw SocialExecutionError.unavailable
         }
         return execution
@@ -85,7 +59,7 @@ private enum SocialExecutionError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalid: "Choose Discuss without a target, or Work with hosted Pi or an optional native target."
-        case .unavailable: "Choose an enabled runtime target with runtime.prompt in this project."
+        case .unavailable: "Choose an enabled runtime target with runtime.prompt."
         }
     }
 }
@@ -98,8 +72,8 @@ private enum SocialExecutionError: Error, LocalizedError {
     public private(set) var isSaving = false
     public let api: AnywhereAPI
     public init(api: AnywhereAPI) { self.api = api }
-    public var projects: [Resource] { resources.filter { $0.kind == "project" } }
-    public func threads(projectID: String) -> [Resource] { resources.filter { $0.kind == "thread" && $0.parentId == projectID } }
+    public var threads: [Resource] { resources.filter { $0.kind == "thread" } }
+    public var enabledThreads: [Resource] { threads.filter { ResourceSelection.isEffectivelyEnabled($0, in: resources) } }
     @discardableResult public func reload() async -> Bool {
         isLoading = true
         defer { isLoading = false }
@@ -126,7 +100,7 @@ private enum SocialExecutionError: Error, LocalizedError {
         do {
             var input = input
             if existing?.kind == "social", existing?.config["connectionId"] != nil {
-                let execution = try SocialExecutionConfiguration.validated(SocialExecutionConfiguration.execution(in: input.config), projectID: input.parentId ?? "", resources: resources)
+                let execution = try SocialExecutionConfiguration.validated(SocialExecutionConfiguration.execution(in: input.config), resources: resources)
                 input.config = try SocialExecutionConfiguration.setting(execution, in: input.config)
             }
             if let existing {
@@ -143,20 +117,13 @@ private enum SocialExecutionError: Error, LocalizedError {
         do { try await api.deleteResource(id: resource.id); await reload(); return true }
         catch { self.error = error.localizedDescription; return false }
     }
-    @discardableResult public func bindSession(_ input: SessionBindingInput) async -> Bool {
-        guard !isSaving else { return false }
-        isSaving = true
-        defer { isSaving = false }
-        do { _ = try await api.createBinding(input); await reloadBindings(); return true }
-        catch { self.error = error.localizedDescription; return false }
-    }
     @discardableResult public func bindSocial(_ input: SocialBindingInput) async -> Bool {
         guard !isSaving else { return false }
         isSaving = true
         defer { isSaving = false }
         do {
             var input = input
-            input.execution = try SocialExecutionConfiguration.validated(input.execution, projectID: input.projectId, resources: resources)
+            input.execution = try SocialExecutionConfiguration.validated(input.execution, resources: resources)
             _ = try await api.bindSocial(input); await reload(); return true
         } catch { self.error = error.localizedDescription; return false }
     }

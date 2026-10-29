@@ -2,10 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, test, type TestContext } from 'node:test';
 import { Pool } from 'pg';
-import type { Principal, Resource, SessionBinding } from '../src/contracts/index.js';
+import type { Principal, SessionBinding } from '../src/contracts/index.js';
 import { AppError } from '../src/domain/ports.js';
 import { PostgresStore, migrate } from '../src/infrastructure/postgres/store.js';
-import { fullTextQuery } from '../src/infrastructure/postgres/lexical-query.js';
 
 const databaseUrl = process.env.ANYWHERE_TEST_DATABASE_URL;
 assert.ok(databaseUrl, 'ANYWHERE_TEST_DATABASE_URL is required; use scripts/with-test-db.sh');
@@ -19,7 +18,7 @@ target.pathname = `/${database}`;
 const pool = new Pool({ connectionString: target.href, max: 1 });
 const schema = 'lexical_test';
 const store = new PostgresStore(pool, { schema });
-const admin: Principal = { ownerId: 'lexical-owner', subjectId: 'admin', admin: true, projectIds: [] };
+const admin: Principal = { ownerId: 'lexical-owner', subjectId: 'admin', admin: true };
 const foreign: Principal = { ...admin, ownerId: 'foreign-owner' };
 
 before(async () => {
@@ -35,25 +34,20 @@ after(async () => {
   finally { await control.end(); }
 });
 
-async function evidence(texts: string[], principal = admin): Promise<{ project: Resource; binding: SessionBinding; ids: string[] }> {
-  const create = (kind: 'project' | 'thread' | 'source', parentId?: string) => store.createResource(principal, {
-    kind, name: `Lexical ${kind}`, enabled: true, config: {}, capabilities: [], ...(parentId ? { parentId } : {}),
-  });
-  const project = await create('project');
-  const thread = await create('thread', project.id);
-  const source = await create('source');
-  const binding = await store.createBinding(principal, {
-    sourceId: source.id, projectId: project.id, threadId: thread.id, agent: 'pi', nativeSessionId: randomUUID(),
-  });
+async function evidence(texts: string[], principal = admin): Promise<{ threadId: string; binding: SessionBinding; ids: string[] }> {
+  const sessionId = randomUUID();
+  await store.ingestSessions(principal, [{ agent: 'pi', id: sessionId, title: 'Lexical thread', signature: 'v1' }]);
+  const binding = (await store.listBindings(principal)).find(candidate => candidate.gatewaySessionId === sessionId)!;
   if (texts.length) await store.projectExchange({
     binding,
     exchange: { archiveId: 'lexical', agent: 'pi', sessionId: binding.gatewaySessionId, occurredAt: '2026-10-17T00:00:00.000Z', input: [], output: [], cut: false, metadata: {} },
     parts: texts.map((text, ordinal) => ({ text, ordinal, role: 'user' as const })),
   });
-  const page = await store.listContext(principal, project.id, 0, 100);
-  return { project, binding, ids: page.items.map(item => item.id) };
+  const ids = (await pool.query<{ id: string }>(`SELECT id FROM "${schema}".context WHERE thread_id=$1 ORDER BY sequence`, [binding.threadId])).rows.map(row => row.id);
+  return { threadId: binding.threadId, binding, ids };
 }
-const scoped = (...projects: Resource[]): Principal => ({ ...admin, admin: false, projectIds: projects.map(project => project.id) });
+// Any valid grant of the owner reads the owner's memory; it is not an administrator.
+const reader: Principal = { ...admin, subjectId: 'reader', admin: false };
 const error = (code: string) => (e: unknown) => e instanceof AppError && e.code === code;
 
 type Plan = { 'Node Type': string; 'Relation Name'?: string; 'Index Name'?: string; 'Subplan Name'?: string; Output?: string[]; Plans?: Plan[] };
@@ -81,29 +75,26 @@ async function observeSearch(t: TestContext, randomPageCost?: number) {
   return searches;
 }
 
-test('negative bullet list keeps full-text tokenization positive without changing stored text or other search terms', async () => {
-  const query='- 落户\n- 出勤\n- 两个公司的税务';
-  const normalized=fullTextQuery(query);
-  assert.equal(normalized,'落户 OR 出勤 OR 两个公司的税务');
-  const { project, ids } = await evidence([query]);
-  const lexemes=await pool.query(`SELECT websearch_to_tsquery('simple',$1)::text AS original,websearch_to_tsquery('simple',$2)::text AS normalized,search_document @@ websearch_to_tsquery('simple',$2) AS exact_text_match FROM "${schema}".context WHERE id=$3`,[query,normalized,ids[0]]);
-  assert.equal(lexemes.rows[0].original,"!'落户' & !'出勤' & !'两个公司的税务'");
-  assert.equal(lexemes.rows[0].normalized,"'落户' | '出勤' | '两个公司的税务'");
-  assert.equal(lexemes.rows[0].exact_text_match,true);
-  assert.deepEqual((await store.searchLexical(scoped(project),query,project.id,8)).map(hit=>hit.item.id),ids);
+
+test('a query copied from a negative bullet list matches the text it came from', async () => {
+  const query = '- 落户\n- 出勤\n- 两个公司的税务';
+  const { ids } = await evidence([query, '落户 only mentions one of the items']);
+  const hits = await store.searchLexical(reader, query, 8);
+  assert.deepEqual(hits.map(hit => hit.item.id), [ids[0]], 'CJK queries match as one literal substring, never as negated terms');
+  assert.equal(hits[0]!.item.text, query, 'Stored text is untouched');
+  assert.deepEqual(hits[0]!.methods, ['lexical']);
 });
 
 for (const example of [
-  { name: 'full-text terms separated in the document', query: 'orbital budget', text: `orbital ${Array.from({ length: 200 }, (_,i) => `unrelated${i}`).join(' ')} budget`, branches: [true, false, false] },
-  { name: 'trigram similarity without an exact substring', query: 'hello world', text: 'hello worlt', branches: [false, true, false] },
-  { name: 'Chinese substring at the end of a long document', query: '我的求职进度怎么样了', text: `${'unrelated background '.repeat(5000)} 前缀我的求职进度怎么样了后缀`, branches: [false, false, true] },
+  { name: 'full-text terms separated in the document', query: 'orbital budget', text: `orbital ${Array.from({ length: 200 }, (_,i) => `unrelated${i}`).join(' ')} budget`, branches: [true, false] },
+  { name: 'Chinese substring at the end of a long document', query: '我的求职进度怎么样了', text: `${'unrelated background '.repeat(5000)} 前缀我的求职进度怎么样了后缀`, branches: [false, true] },
 ]) {
   test(`lexical search retains ${example.name}`, async () => {
-    const { project, ids } = await evidence([example.text]);
+    const { ids } = await evidence([example.text]);
     const flags = await pool.query(`SELECT search_document @@ websearch_to_tsquery('simple',$1) AS fulltext,
-      text % $1 AS trigram, strpos(lower(text),lower($1))>0 AS substring FROM "${schema}".context WHERE id=$2`, [example.query, ids[0]]);
+      strpos(lower(text),lower($1))>0 AS substring FROM "${schema}".context WHERE id=$2`, [example.query, ids[0]]);
     assert.deepEqual(Object.values(flags.rows[0]), example.branches, 'Fixture must exercise only the intended match branch');
-    const hits = await store.searchLexical(scoped(project), example.query, project.id, 8);
+    const hits = await store.searchLexical(reader, example.query, 8);
     assert.deepEqual(hits.map(hit => hit.item.id), ids);
     assert.equal(hits[0]!.item.text, example.text);
     assert.deepEqual(hits[0]!.methods, ['lexical']);
@@ -111,65 +102,70 @@ for (const example of [
   });
 }
 
-test('lexical search filters owners, project grants and disabled projects before its limit', async () => {
-  const text = `scopeprobe ${'unrelated material '.repeat(20)}`;
-  const allowed = await evidence(Array<string>(51).fill(text));
-  const denied = await evidence(Array<string>(60).fill('scopeprobe'));
-  const disabled = await evidence(Array<string>(60).fill('scopeprobe'));
-  await store.updateResource(admin, disabled.project.id, { enabled: false }, disabled.project.revision);
-  await evidence(Array<string>(60).fill('scopeprobe'), foreign);
-  const principal = scoped(allowed.project);
-  const expected = allowed.ids.toReversed().slice(0, 2);
-  for (const projectId of [undefined, allowed.project.id]) {
-    const hits = await store.searchLexical(principal, 'scopeprobe', projectId, 2);
-    assert.deepEqual(hits.map(hit => hit.item.id), expected, 'Higher-scoring inaccessible matches must not consume candidate slots');
-    assert.ok(hits.every(hit => hit.item.ownerId === admin.ownerId && hit.item.projectId === allowed.project.id));
-  }
-  const maximum = await store.searchLexical(principal, 'scopeprobe', allowed.project.id, 50);
-  assert.deepEqual(maximum.map(hit => hit.item.id), allowed.ids.toReversed().slice(0, 50));
-  const adminScoped = await store.searchLexical(admin, 'scopeprobe', allowed.project.id, 1);
-  assert.equal(adminScoped[0]?.item.id, allowed.ids.at(-1), 'Explicit project scope still applies for administrators');
-  assert.deepEqual(await store.searchLexical(scoped(), 'scopeprobe', undefined, 2), []);
-  const adminHits = await store.searchLexical(admin, 'scopeprobe', undefined, 1);
-  assert.equal(adminHits[0]?.item.id, denied.ids.at(-1));
-  assert.ok(Math.abs(adminHits[0]!.score - 1.1) < 0.000001, 'Keep ts_rank_cd + similarity scoring');
-  await assert.rejects(store.searchLexical(principal, 'scopeprobe', denied.project.id, 1), error('FORBIDDEN'));
-  await assert.rejects(store.searchLexical(admin, 'scopeprobe', disabled.project.id, 1), error('RESOURCE_DISABLED'));
+test('lexical search is exact full-text: a near-miss spelling is not a match', async () => {
+  const { ids } = await evidence(['nearmissprobe hello worlt', 'nearmissprobe hello world']);
+  const hits = await store.searchLexical(reader, 'nearmissprobe hello world', 8);
+  assert.deepEqual(hits.map(hit => hit.item.id), [ids[1]]);
 });
 
-test('lexical substring matching treats percent, underscore and backslash literally', async () => {
-  const { project, ids } = await evidence([
-    'literal percent % record', 'literal underscore _ record', 'literal slash \\ record',
-    'literal combined \\%_ record', 'literal ordinary decoy record',
+test('lexical search is owner-wide, hides disabled threads and other owners before its limit', async () => {
+  const text = `scopeprobe ${'unrelated material '.repeat(20)}`;
+  const first = await evidence(Array<string>(51).fill(text));
+  const second = await evidence(Array<string>(60).fill('scopeprobe'));
+  const disabled = await evidence(Array<string>(60).fill('scopeprobe'));
+  const disabledThread = await store.getResource(admin, disabled.threadId);
+  await store.updateResource(admin, disabled.threadId, { enabled: false }, disabledThread.revision);
+  const foreignEvidence = await evidence(Array<string>(60).fill('scopeprobe'), foreign);
+  const newestEnabled = second.ids.toReversed();
+  for (const principal of [admin, reader]) {
+    const hits = await store.searchLexical(principal, 'scopeprobe', 2);
+    assert.deepEqual(hits.map(hit => hit.item.id), newestEnabled.slice(0, 2), 'Newer matches in a disabled thread or another owner must not consume candidate slots');
+    assert.ok(hits.every(hit => hit.item.ownerId === admin.ownerId));
+  }
+  assert.deepEqual((await store.searchLexical(reader, 'scopeprobe', 50)).map(hit => hit.item.id), newestEnabled.slice(0, 50));
+  const reachesEveryThread = await store.searchLexical(reader, 'unrelated material', 50);
+  assert.equal(reachesEveryThread.length, 50);
+  assert.ok(reachesEveryThread.every(hit => hit.item.threadId === first.threadId), 'One grant reaches the evidence of every enabled thread of its owner');
+  const mine = await store.searchLexical(foreign, 'scopeprobe', 50);
+  assert.deepEqual(mine.map(hit => hit.item.id), foreignEvidence.ids.toReversed().slice(0, 50));
+  assert.ok(mine.every(hit => hit.item.ownerId === foreign.ownerId));
+  assert.ok(Math.abs(mine[0]!.score - 0.1) < 0.000001, 'Score is ts_rank_cd');
+  await store.updateResource(admin, disabled.threadId, { enabled: true }, disabledThread.revision + 1);
+  assert.equal((await store.searchLexical(reader, 'scopeprobe', 1))[0]?.item.id, disabled.ids.at(-1), 'Enabling the thread restores its evidence');
+});
+
+test('CJK substring matching treats percent, underscore and backslash literally', async () => {
+  const { ids } = await evidence([
+    '前缀界% record', '前缀界_ record', '前缀界\\ record',
+    '前缀界\\%_ record', '前缀界面 ordinary decoy record',
   ]);
   for (const [query, ordinals] of [
-    ['%', [0, 3]], ['_', [1, 3]], ['\\', [2, 3]], ['\\%_', [3]],
+    ['界%', [0]], ['界_', [1]], ['界\\', [2, 3]], ['界\\%_', [3]],
   ] as const) {
-    const hits = await store.searchLexical(scoped(project), query, project.id, 50);
+    const hits = await store.searchLexical(reader, query, 50);
     assert.deepEqual(hits.map(hit => hit.item.id).sort(), ordinals.map(ordinal => ids[ordinal]).sort(), `Literal query ${JSON.stringify(query)}`);
   }
 });
 
 test('lexical substring matching retains one- and two-character queries', async () => {
-  const { project, ids } = await evidence(['前缀界面后缀', '前缀世界后缀', '没有匹配']);
-  for (const [query, ordinals] of [['界', [0, 1]], ['界面', [0]]] as const) {
-    const hits = await store.searchLexical(scoped(project), query, project.id, 8);
+  const { ids } = await evidence(['前缀琥珀后缀', '前缀琥盒后缀', '没有匹配']);
+  for (const [query, ordinals] of [['琥', [0, 1]], ['琥珀', [0]]] as const) {
+    const hits = await store.searchLexical(reader, query, 8);
     assert.deepEqual(hits.map(hit => hit.item.id).sort(), ordinals.map(ordinal => ids[ordinal]).sort());
   }
 });
 
 test('lexical ranking fetches payloads only after all matching candidates are ranked', async t => {
-  const { project, ids } = await evidence([
+  const { ids } = await evidence([
     ...Array<string>(60).fill(`${'unrelated background '.repeat(1000)} hello world`),
-    'hello worlt', 'hello world', 'hello world', 'hello worlt', 'hello world', 'hello worlt',
+    'hello world', 'hello big old far away world', 'hello world', 'hello worlt', 'hello world', 'hello big old far away world',
   ]);
   const searches = await observeSearch(t);
-  const hits = await store.searchLexical(scoped(project), 'hello world', project.id, 8);
-  assert.deepEqual(hits.map(hit => hit.item.id), [64, 62, 61, 65, 63, 60, 59, 58].map(index => ids[index]), 'Rank all candidates by score and then sequence, without an earlier candidate window');
-  assert.ok(hits.slice(0, 3).every(hit => Math.abs(hit.score - 1.1) < 0.000001));
-  assert.ok(hits.slice(3, 6).every(hit => Math.abs(hit.score - 5 / 7) < 0.000001));
-  assert.ok(hits[6]!.score < hits[5]!.score);
-  assert.equal(hits[6]!.score, hits[7]!.score);
+  const hits = await store.searchLexical(reader, 'hello world', 8);
+  const adjacent = [...Array.from({ length: 60 }, (_, i) => i), 60, 62, 64].map(index => ids[index]!);
+  assert.deepEqual(hits.map(hit => hit.item.id), [64, 62, 60, 59, 58, 57, 56, 55].map(index => ids[index]), 'Rank all candidates by score and then sequence, without an earlier candidate window');
+  assert.ok(hits.every(hit => adjacent.includes(hit.item.id)), 'Loosely separated terms rank below adjacent ones');
+  assert.ok(hits.every(hit => hit.score === hits[0]!.score));
   const planNodes = nodes(searches[0]!.plan);
   const ranked = planNodes.find(node => node['Subplan Name']?.startsWith('CTE '));
   assert.ok(ranked, 'Ranked IDs must be materialized before payload fetch');
@@ -178,79 +174,83 @@ test('lexical ranking fetches payloads only after all matching candidates are ra
 });
 
 for (const query of ['？', '%', '_', '\\', '\\%_']) {
-  test(`symbol-only lexical query ${JSON.stringify(query)} skips document scoring while retaining literal matches`, async t => {
-    const { project, ids } = await evidence([`first ${query} evidence`, 'ordinary decoy', `last ${query} evidence`]);
+  test(`symbol-only lexical query ${JSON.stringify(query)} has no search key and matches nothing`, async t => {
+    await evidence([`first ${query} evidence`, 'ordinary decoy', `last ${query} evidence`]);
     const searches = await observeSearch(t);
-    const hits = await store.searchLexical(scoped(project), query, project.id, 8);
-    assert.deepEqual(hits.map(hit => hit.item.id), [ids[2], ids[0]]);
-    assert.deepEqual(hits.map(hit => hit.score), [0, 0]);
-    assert.ok(!nodes(searches[0]!.plan).some(node => node.Output?.some(value => /ts_rank_cd|similarity\(/.test(value))), 'No-key queries have constant zero scores');
+    assert.deepEqual(await store.searchLexical(reader, query, 8), []);
+    assert.equal(searches.length, 0, 'A query without keys never reaches the ranking statement');
   });
 }
 
-test('symbol-only lexical query preserves zero similarity-threshold behavior', async () => {
-  const { project, ids } = await evidence(['first ？ evidence', 'ordinary decoy', 'last ？ evidence']);
-  await pool.query("SET pg_trgm.similarity_threshold = 0");
-  try {
-    const hits = await store.searchLexical(scoped(project), '？', project.id, 8);
-    assert.deepEqual(hits.map(hit => hit.item.id), ids.toReversed(), 'At threshold zero even a zero-similarity decoy matches the original operator');
-    assert.deepEqual(hits.map(hit => hit.score), [0, 0, 0]);
-  } finally { await pool.query('RESET pg_trgm.similarity_threshold'); }
-});
-
 test('lexical result limits stay bounded', async () => {
   for (const limit of [0, 51, 1.5, Number.NaN]) {
-    await assert.rejects(store.searchLexical(admin, 'query', undefined, limit), error('INVALID_LIMIT'));
+    await assert.rejects(store.searchLexical(admin, 'query', limit), error('INVALID_LIMIT'));
   }
 });
 
+
 test('lexical planner preference is local to its transaction on commit and rollback', async t => {
-  const { project } = await evidence(['transactionprobe']);
+  const { threadId } = await evidence(['transactionprobe']);
   const searches = await observeSearch(t);
   const baseline = await pool.query('SHOW enable_seqscan');
   assert.equal(baseline.rows[0].enable_seqscan, 'on');
-  await store.searchLexical(scoped(project), 'transactionprobe', project.id, 8);
+  await store.searchLexical(reader, 'transactionprobe', 8);
   assert.equal(searches[0]?.seqscan, 'off', 'Lexical query must avoid the TOAST-blind sequential-scan cost estimate');
   assert.equal((await pool.query('SHOW enable_seqscan')).rows[0].enable_seqscan, 'on', 'Do not leak planner preference through the pool after commit');
 
-  await pool.query(`UPDATE "${schema}".resources SET data=jsonb_set(data,'{enabled}','"invalid boolean"') WHERE id=$1`, [project.id]);
-  await assert.rejects(store.searchLexical(scoped(project), 'transactionprobe', undefined, 8), (e: unknown) => (e as { code?: string }).code === '22P02');
+  await pool.query(`UPDATE "${schema}".resources SET data=jsonb_set(data,'{enabled}','"invalid boolean"') WHERE id=$1`, [threadId]);
+  await assert.rejects(store.searchLexical(reader, 'transactionprobe', 8), (e: unknown) => (e as { code?: string }).code === '22P02');
   assert.equal(searches[1]?.seqscan, 'off');
   assert.equal((await pool.query('SHOW enable_seqscan')).rows[0].enable_seqscan, 'on', 'Do not leak planner preference through the pool after rollback');
-  await pool.query(`UPDATE "${schema}".resources SET data=jsonb_set(data,'{enabled}','true') WHERE id=$1`, [project.id]);
+  await pool.query(`UPDATE "${schema}".resources SET data=jsonb_set(data,'{enabled}','true') WHERE id=$1`, [threadId]);
   await pool.query('SET enable_seqscan = off');
   try {
-    await store.searchLexical(scoped(project), 'no-match', project.id, 8);
+    await store.searchLexical(reader, 'no-match', 8);
     assert.equal((await pool.query('SHOW enable_seqscan')).rows[0].enable_seqscan, 'off', 'Restore the prior setting, not a hard-coded default');
   } finally { await pool.query('SET enable_seqscan = on'); }
 });
 
-test('long-text lexical query uses the existing search indexes instead of a context sequential scan', async t => {
-  const { project, binding } = await evidence([]);
+let longText: Promise<void> | undefined;
+const longTextFixture = () => (longText ??= buildLongText());
+async function buildLongText() {
+  const { threadId, binding } = await evidence([]);
   // Keep long values outside the heap to reproduce the planner's TOAST I/O blind spot.
   // This changes storage only in this disposable fixture, not the application schema.
   await pool.query(`ALTER TABLE "${schema}".context ALTER COLUMN text SET STORAGE EXTERNAL, ALTER COLUMN data SET STORAGE EXTERNAL, ALTER COLUMN search_document SET STORAGE EXTERNAL`);
-  await pool.query(`INSERT INTO "${schema}".context(id,owner_id,project_id,thread_id,binding_id,archive_id,ordinal,text,data,fingerprint)
-    SELECT 'long-'||n,$1,$2,$3,$4,'long-fixture',n,body,
-      jsonb_build_object('id','long-'||n,'ownerId',$1::text,'projectId',$2::text,'threadId',$3::text,
-        'sourceId',$5::text,'nativeSessionId',$6::text,'archiveId','long-fixture','role','user','text',body,
+  await pool.query(`INSERT INTO "${schema}".context(id,owner_id,thread_id,binding_id,archive_id,ordinal,text,data,fingerprint)
+    SELECT 'long-'||n,$1,$2,$3,'long-fixture',n,body,
+      jsonb_build_object('id','long-'||n,'ownerId',$1::text,'threadId',$2::text,
+        'nativeSessionId',$4::text,'archiveId','long-fixture','role','user','text',body,
         'occurredAt','2026-10-17T00:00:00.000Z','cut',false,'metadata','{}'::jsonb),md5(body)
     FROM generate_series(1,25000) n
     CROSS JOIN LATERAL (SELECT repeat('unrelated archive background memory history notes ',256)||n::text||
-      CASE WHEN n=25000 THEN ' 前缀我的求职进度怎么样了后缀' ELSE '' END AS body) fixture`,
-  [admin.ownerId, project.id, binding.threadId, binding.id, binding.sourceId, binding.nativeSessionId]);
+      CASE WHEN n=1 THEN ' longneedle' WHEN n=25000 THEN ' 前缀长文本检索专用短语后缀' ELSE '' END AS body) fixture`,
+  [admin.ownerId, threadId, binding.id, binding.nativeSessionId]);
   await pool.query(`VACUUM (ANALYZE) "${schema}".context`);
   await pool.query(`ANALYZE "${schema}".resources`);
+}
+const plansOf = (search: { plan: Plan }) => nodes(search.plan);
+const scansOf = (planNodes: Plan[]) => planNodes.filter(node => node['Relation Name'] === 'context' || node['Index Name']).map(node => ({ type: node['Node Type'], relation: node['Relation Name'], index: node['Index Name'] }));
+
+test('long-text word query uses the full-text index instead of a context sequential scan', async t => {
+  await longTextFixture();
   // Deterministically exercise the planner cost crossover rather than rely on machine-specific timing or statistics.
   const searches = await observeSearch(t, 100);
-  const hits = await store.searchLexical(scoped(project), '我的求职进度怎么样了', project.id, 8);
-  assert.deepEqual(hits.map(hit => hit.item.id), ['long-25000']);
-  const search = searches[0]!;
-  const planNodes = nodes(search.plan);
-  t.diagnostic(JSON.stringify({ seqscan: search.seqscan, milliseconds: search.milliseconds,
-    scans: planNodes.filter(node => node['Relation Name'] === 'context' || node['Index Name']).map(node => ({ type: node['Node Type'], relation: node['Relation Name'], index: node['Index Name'] })) }));
+  // The oldest row is the worst case for a newest-first scan.
+  const hits = await store.searchLexical(reader, 'longneedle', 8);
+  assert.deepEqual(hits.map(hit => hit.item.id), ['long-1']);
+  const planNodes = plansOf(searches[0]!);
+  t.diagnostic(JSON.stringify({ seqscan: searches[0]!.seqscan, milliseconds: searches[0]!.milliseconds, scans: scansOf(planNodes) }));
   assert.ok(!planNodes.some(node => node['Relation Name'] === 'context' && node['Node Type'] === 'Seq Scan'), 'Do not scan and decompress every archived context text');
-  assert.ok(planNodes.some(node => node['Node Type'] === 'BitmapOr'), 'Use all three search branches through existing GIN indexes');
   assert.ok(planNodes.some(node => node['Index Name'] === 'context_search_document_idx'));
-  assert.ok(planNodes.some(node => node['Index Name'] === 'context_text_idx'));
+});
+
+test('long-text CJK substring query does not sequentially scan and decompress every context text', async t => {
+  await longTextFixture();
+  const searches = await observeSearch(t, 100);
+  const hits = await store.searchLexical(reader, '长文本检索专用短语', 8);
+  assert.deepEqual(hits.map(hit => hit.item.id), ['long-25000']);
+  const planNodes = plansOf(searches[0]!);
+  t.diagnostic(JSON.stringify({ seqscan: searches[0]!.seqscan, milliseconds: searches[0]!.milliseconds, scans: scansOf(planNodes) }));
+  assert.ok(!planNodes.some(node => node['Relation Name'] === 'context' && node['Node Type'] === 'Seq Scan'), 'Do not scan and decompress every archived context text');
 });

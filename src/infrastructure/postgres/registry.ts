@@ -172,10 +172,4 @@ export class RegistryStore extends BaseStore {
     requireAdmin(principal);
     return this.tx(async c => (await c.query<{data:SessionBinding}>('SELECT data FROM bindings WHERE owner_id=$1 ORDER BY id', [principal.ownerId])).rows.map(x=>x.data));
   }
-  async getBindingByGateway(agent: string, sessionId: string): Promise<SessionBinding | null> {
-    return this.tx(async c => {
-      const result = await c.query<{data:SessionBinding}>('SELECT b.data FROM bindings b JOIN resources t ON t.id=b.thread_id WHERE b.agent=$1 AND b.gateway_session_id=$2 AND (t.data->>\'enabled\')::boolean AND (b.source_id IS NULL OR EXISTS(SELECT 1 FROM resources s WHERE s.id=b.source_id AND (s.data->>\'enabled\')::boolean))', [agent,sessionId]);
-      return result.rows[0]?.data ?? null;
-    });
-  }
 }

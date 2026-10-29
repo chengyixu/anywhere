@@ -55,7 +55,7 @@ import Testing
 }
 
 @Test func draftRetainsRequestIdentityUntilAccepted() throws {
-    var draft = ChatDraft(projectId: "project", threadId: "thread", text: "idea")
+    var draft = ChatDraft(threadId: "thread", text: "idea")
     let id = draft.requestId
     draft.text = "edited idea"
     #expect(draft.requestId == id)

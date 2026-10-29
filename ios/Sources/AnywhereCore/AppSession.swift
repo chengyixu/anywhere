@@ -46,8 +46,8 @@ import Observation
         error = nil
     }
     /// Account and origin are part of the key, so a new core cannot inherit another core's drafts.
-    public func draftKey(projectID: String, threadID: String) -> String {
-        let scope = [origin, principal?.ownerId ?? "", principal?.subjectId ?? "", projectID, threadID]
+    public func draftKey(threadID: String) -> String {
+        let scope = [origin, principal?.ownerId ?? "", principal?.subjectId ?? "", threadID]
         return "draft:" + Data((try? JSONEncoder().encode(scope)) ?? Data()).base64EncodedString()
     }
 }

@@ -8,8 +8,7 @@ from urllib.parse import urlparse, parse_qs
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = json.loads((ROOT / 'contracts/fixtures.json').read_text())
-PROJECT = {**FIXTURES['Resource'], 'id': 'project-1', 'name': 'Native UI project', 'kind': 'project'}
-THREAD = {**PROJECT, 'id': 'thread-1', 'name': 'Native UI thread', 'kind': 'thread', 'parentId': PROJECT['id']}
+THREAD = {**FIXTURES['Resource'], 'id': 'thread-1', 'name': 'Native UI thread', 'kind': 'thread'}
 RUNS = []
 
 class Handler(BaseHTTPRequestHandler):
@@ -30,7 +29,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({'error': {'code': 'UNAUTHORIZED', 'message': 'Test token required'}}, 401)
         routes = {
             '/api/me': {**FIXTURES['Principal'], 'admin': True},
-            '/api/resources': [PROJECT, THREAD],
+            '/api/resources': [THREAD],
             '/api/bindings': [FIXTURES['SessionBinding']],
             '/api/health': FIXTURES['Health'],
             '/api/runs': RUNS,
@@ -48,8 +47,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({'error': {'code': 'UNAUTHORIZED', 'message': 'Test token required'}}, 401)
         value = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         if self.path == '/api/runs':
-            if value.get('projectId') != 'project-1' or value.get('threadId') != 'thread-1' or not value.get('requestId'):
-                return self.reply({'error': {'code': 'SCOPE_REQUIRED', 'message': 'Project/thread/request required'}}, 400)
+            if value.get('threadId') != 'thread-1' or not value.get('requestId'):
+                return self.reply({'error': {'code': 'SCOPE_REQUIRED', 'message': 'Thread/request required'}}, 400)
             run = {**FIXTURES['Run'], **value, 'id': 'native-ui-run', 'state': 'completed', 'output': 'Durable native reply'}
             RUNS.append(run)
             return self.reply(run, 202)

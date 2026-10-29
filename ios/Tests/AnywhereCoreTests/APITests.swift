@@ -4,7 +4,7 @@ import Testing
 
 @Test func sharedFixturesDecodeEveryNativeAPIModel() throws {
     let fixtures = try ContractFixtures.load()
-    #expect(try fixtures.decode(Resource.self, key: "Resource").id == "project-1")
+    #expect(try fixtures.decode(Resource.self, key: "Resource").id == "device-1")
     #expect(try fixtures.decode(Resource.self, key: "Resource").parentId == nil)
     #expect(try fixtures.decode(Run.self, key: "Run").state == "completed")
     #expect(try fixtures.decode(ContextItem.self, key: "ContextItem").archiveId == "archive-1")
@@ -33,6 +33,17 @@ import Testing
     #expect(components.queryItems == [URLQueryItem(name: "threadId", value: "thread /?#中文")])
 }
 
+@Test func catchupIsOwnerWideAndNamesOnlyTheConsumerAndLimit() async throws {
+    let transport = CapturingTransport(response: try ContractFixtures.load().raw("ContextPage"), status: 200)
+    let client = AnywhereAPI(connection: try CoreConnection(origin: "https://core.example", token: "scope-123"), transport: transport)
+    let page = try await client.catchup(consumer: "pi", limit: 5)
+    #expect(page.cursor == 1)
+    let url = try #require(await transport.request?.url)
+    let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+    #expect(components.path == "/api/context/catchup")
+    #expect(components.queryItems == [URLQueryItem(name: "consumer", value: "pi"), URLQueryItem(name: "limit", value: "5")])
+}
+
 @Test func codedFailuresDoNotExposeCredentialBearingServerBodies() async throws {
     let transport = CapturingTransport(response: Data(#"{"error":{"code":"FORBIDDEN","message":"hidden scope-123"}}"#.utf8), status: 403)
     let client = AnywhereAPI(connection: try CoreConnection(origin: "https://core.example", token: "scope-123"), transport: transport)
@@ -48,7 +59,7 @@ import Testing
 @Test func runSubmissionUsesStableIDAndDoesNotAutomaticallyRepeat() async throws {
     let transport = CapturingTransport(response: Data(#"{"error":{"code":"UNAVAILABLE","message":"not available"}}"#.utf8), status: 503)
     let client = AnywhereAPI(connection: try CoreConnection(origin: "https://core.example", token: "scope-123"), transport: transport)
-    let input = RunInput(projectId: "p", threadId: "t", input: "editable voice", requestId: "stable-1", mode: "discuss")
+    let input = RunInput(threadId: "t", input: "editable voice", requestId: "stable-1", mode: "discuss")
     do { _ = try await client.submit(input); Issue.record("Expected unavailable") } catch {}
     let request = try #require(await transport.request)
     let wire = try JSONSerialization.jsonObject(with: try #require(request.httpBody)) as? [String: Any]
@@ -73,7 +84,7 @@ import Testing
 @Test func searchReportsSemanticUnavailabilityWithoutInventingResults() async throws {
     let transport = CapturingTransport(response: Data(#"{"hits":[],"semantic":"unavailable","notice":"Semantic model is not configured"}"#.utf8), status: 200)
     let client = AnywhereAPI(connection: try CoreConnection(origin: "https://core.example", token: "scope-123"), transport: transport)
-    let result = try await client.search(SearchQuery(query: "idea", projectId: "p", limit: 12, mode: "hybrid"))
+    let result = try await client.search(SearchQuery(query: "idea", limit: 12, mode: "hybrid"))
     #expect(result.semantic == "unavailable")
     #expect(result.hits.isEmpty)
     #expect(result.notice == "Semantic model is not configured")
@@ -90,14 +101,13 @@ import Testing
     let fixtures = try ContractFixtures.load()
     let transport = CapturingTransport(response: try fixtures.raw("Resource"), status: 201)
     let client = AnywhereAPI(connection: try CoreConnection(origin: "https://core.example", token: "scope-123"), transport: transport)
-    _ = try await client.bindSocial(SocialBindingInput(connectionId: "telegram-1", senderId: "18446744073709551615", chatId: "-100123", topicId: "42", projectId: "p", threadId: "t"))
+    _ = try await client.bindSocial(SocialBindingInput(connectionId: "telegram-1", senderId: "18446744073709551615", chatId: "-100123", topicId: "42", threadId: "t"))
     let request = try #require(await transport.request)
     let data = try #require(request.httpBody)
     let input = try JSONDecoder().decode(SocialBindingInput.self, from: data)
     #expect(request.url?.path == "/api/socials/bindings")
     #expect(input.senderId == "18446744073709551615")
     #expect(input.topicId == "42")
-    #expect(input.projectId == "p")
 }
 
 @Suite(.serialized) struct OperationalWireTests {
@@ -131,7 +141,7 @@ import Testing
         let wire = NativeURLProtocol.wire
         wire.reset([try JSONEncoder().encode(issued), Data(#"{"ok":true}"#.utf8)])
         let client = try client()
-        let input = TokenInput(subjectId: "source-1", projectIds: ["project-1"], label: "Connector")
+        let input = TokenInput(subjectId: "source-1", label: "Connector")
         #expect(try await client.issueToken(input) == issued)
         try await client.revokeToken(id: issued.id)
         let requests = wire.requests
@@ -143,12 +153,12 @@ import Testing
     }
 
     @Test func terminalsUseGeneratedContractsAuthenticatedPathsAndSingleInputSubmission() async throws {
-        let session = TerminalSession(id: "terminal /?#", projectId: "p", threadId: "t", targetId: "target", sourceId: "source", mode: "observe", state: "opening", cols: 100, rows: 30, cursor: 0)
+        let session = TerminalSession(id: "terminal /?#", threadId: "t", targetId: "target", sourceId: "source", mode: "observe", state: "opening", cols: 100, rows: 30, cursor: 0)
         let page = TerminalPage(session: session, frames: [], hasMore: false)
         let wire = NativeURLProtocol.wire
         wire.reset(try [JSONEncoder().encode(session), JSONEncoder().encode(page), JSONEncoder().encode(session), JSONEncoder().encode(session)])
         let client = try client()
-        let input = TerminalOpenInput(requestId: "open-1", projectId: "p", threadId: "t", targetId: "target", mode: "observe", cols: 100, rows: 30)
+        let input = TerminalOpenInput(requestId: "open-1", threadId: "t", targetId: "target", mode: "observe", cols: 100, rows: 30)
         #expect(try await client.openTerminal(input) == session)
         #expect(try await client.terminalPage(id: session.id, after: 7) == page)
         let command: TerminalInput = .object(["commandId": .string("command-1"), "text": .string("\u{1b}[A\r")])

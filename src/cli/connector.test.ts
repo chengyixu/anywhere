@@ -9,8 +9,8 @@ import { AnywhereClient } from '../client/index.js';
 
 const stamp = '2026-10-14T00:00:00.000Z';
 const task = { id: 'task', runId: 'run', targetId: 'work', mode: 'work', input: 'Harmless controlled request' };
-const workspace = { id: 'work', ownerId: 'owner', kind: 'workspace', name: 'Selected workspace', parentId: 'project', enabled: true, config: { sourceId: 'source', nativeTargetId: 'native-selected' }, capabilities: [], revision: 1, createdAt: stamp, updatedAt: stamp };
-const run = { id: 'run', ownerId: 'owner', projectId: 'project', threadId: 'thread', requestId: 'request', input: task.input, output: 'controlled output', mode: 'work', targetId: 'work', state: 'completed', createdAt: stamp, updatedAt: stamp };
+const workspace = { id: 'work', ownerId: 'owner', kind: 'workspace', name: 'Selected workspace', enabled: true, config: { sourceId: 'source', nativeTargetId: 'native-selected' }, capabilities: [], revision: 1, createdAt: stamp, updatedAt: stamp };
+const run = { id: 'run', ownerId: 'owner', threadId: 'thread', requestId: 'request', input: task.input, output: 'controlled output', mode: 'work', targetId: 'work', state: 'completed', createdAt: stamp, updatedAt: stamp };
 const config = { sourceId: 'source', binary: '/usr/bin/true', targets: [{ id: 'native-selected', agentId: 'controlled-agent' }] };
 async function withApi(options: { subjectId?: string; task?: unknown; failComplete?: boolean; workspace?: unknown; beforeResources?: () => Promise<void> }, action: (client: AnywhereClient, calls: Array<{ path: string; body: any }>, baseUrl: string) => Promise<void>) {
   const calls: Array<{ path: string; body: any }> = [];
@@ -20,7 +20,7 @@ async function withApi(options: { subjectId?: string; task?: unknown; failComple
     assert.equal(req.headers.authorization, 'Bearer connector-token');
     if (req.url === '/api/resources') await options.beforeResources?.();
     const completing = req.url?.endsWith('/complete');
-    const value = req.url === '/api/me' ? { ownerId: 'owner', subjectId: options.subjectId ?? 'source', admin: false, projectIds: ['project'] } : req.url === '/api/resources' ? [options.workspace ?? workspace] : completing ? options.failComplete ? { error: { code: 'unavailable', message: 'Outcome unknown' } } : run : options.task === undefined ? task : options.task;
+    const value = req.url === '/api/me' ? { ownerId: 'owner', subjectId: options.subjectId ?? 'source', admin: false } : req.url === '/api/resources' ? [options.workspace ?? workspace] : completing ? options.failComplete ? { error: { code: 'unavailable', message: 'Outcome unknown' } } : run : options.task === undefined ? task : options.task;
     res.writeHead(completing && options.failComplete ? 503 : 200, { 'content-type': 'application/json' }); res.end(JSON.stringify(value));
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -89,7 +89,7 @@ test('connector rejects source identity mismatch, unregistered targets and serve
   await withApi({ task: { ...task, command: 'touch /never-run' } }, async (client, calls) => {
     await assert.rejects(module.runConnector(client, config, { once: true, runtime }), /invalid contract response/i); assert.equal(calls.length, 2);
   });
-  for (const invalidWorkspace of [{ ...workspace, ownerId: 'foreign-owner' }, { ...workspace, enabled: false }, { ...workspace, parentId: 'foreign-project' }, { ...workspace, config: { ...workspace.config, sourceId: 'other-source' } }, { ...workspace, config: { ...workspace.config, nativeTargetId: 'unselected-native' } }]) {
+  for (const invalidWorkspace of [{ ...workspace, ownerId: 'foreign-owner' }, { ...workspace, enabled: false }, { ...workspace, config: { ...workspace.config, sourceId: 'other-source' } }, { ...workspace, config: { ...workspace.config, nativeTargetId: 'unselected-native' } }]) {
     await withApi({ workspace: invalidWorkspace }, async (client, calls) => {
       await module.runConnector(client, config, { once: true, runtime }); assert.equal(calls[3]?.body.state, 'failed');
     });
@@ -147,15 +147,18 @@ test('actual connector CLI uses the shared Herdr runtime with literal harmless a
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('native memory discovery runs on an empty runtime queue only when explicitly enabled',async()=>{
-  const {runConnector}=await import('./connector.js');let discovered=0;
-  const discovery={async tick(){discovered++;return{adopted:1,unmapped:0,unavailable:0,uncertain:0};}};
-  await withApi({task:null},async(client)=>{
+test('the connector only executes queued tasks: native history discovery is gone from the config and the runtime loop',async()=>{
+  const {runConnector,loadConnectorConfig}=await import('./connector.js');
+  await withApi({task:null},async(client,calls)=>{
     const runtime={async execute(){assert.fail('Empty queue must not execute native input');}};
-    await runConnector(client,config,{once:true,runtime,discovery});assert.equal(discovered,0);
-    const counts=await runConnector(client,{...config,memoryDiscovery:true},{once:true,runtime,discovery});
-    assert.equal(discovered,1);assert.deepEqual(counts,{claimed:0,completed:0});
+    assert.deepEqual(await runConnector(client,config,{once:true,runtime}),{claimed:0,completed:0});
+    assert.deepEqual(calls.map(call=>call.path),['/api/me','/api/runtime/source/claim'],'an empty queue triggers no other traffic');
   });
+  const root=await mkdtemp(fileURLToPath(new URL('.test-connector-',import.meta.url)));const path=join(root,'connector.json');
+  try{
+    await writeFile(path,JSON.stringify({...config,memoryDiscovery:true}),{mode:0o600});
+    await assert.rejects(loadConnectorConfig(path),'memoryDiscovery is no longer a recognised field');
+  }finally{await rm(root,{recursive:true,force:true});}
 });
 
 test('connector loads only protected strict local whitelist configuration', async () => {

@@ -68,7 +68,7 @@ export class AnywhereService {
   async search(p:Principal,q:SearchQuery):Promise<SearchResult>{
     const lexicalRequested=q.mode!=='semantic',semanticRequested=q.mode!=='lexical';
     const [lexicalResult,semanticResult]=await Promise.allSettled([
-      lexicalRequested?this.store.searchLexical(p,q.query,q.limit):[],
+      (async()=>lexicalRequested?this.store.searchLexical(p,q.query,q.limit):[])(),
       (async()=>{
         if(!semanticRequested)return [];
         const embeddings=this.#options.embeddings;

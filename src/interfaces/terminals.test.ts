@@ -8,10 +8,10 @@ import {AppError} from '../domain/ports.js';
 import type {Principal,Resource} from '../contracts/index.js';
 
 test('terminal HTTP validates private route contracts, no-store and command scope',async()=>{
- const p:Principal={ownerId:'o',subjectId:'phone',admin:true,projectIds:['p'],grantId:'g'};const source={...p,admin:false,subjectId:'s',grantId:'sg'};
+ const p:Principal={ownerId:'o',subjectId:'phone',admin:true,grantId:'g'};const source={...p,admin:false,subjectId:'s',grantId:'sg'};
  const keys=new Map([[createHash('sha256').update('viewer').digest('hex'),p],[createHash('sha256').update('source').digest('hex'),source]]);
  const r=(id:string,kind:Resource['kind'],extra:Partial<Resource>={}):Resource=>({id,kind,name:id,ownerId:'o',enabled:true,config:{},capabilities:[],revision:1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),...extra});
- const rows=new Map([['p',r('p','project')],['t',r('t','thread',{parentId:'p'})],['s',r('s','source',{parentId:'p',config:{projectId:'p',nativeTargetId:'native'},capabilities:['terminal.observe','terminal.control']})]]);
+ const rows=new Map([['t',r('t','thread')],['s',r('s','source',{config:{nativeTargetId:'native'},capabilities:['terminal.observe','terminal.control']})]]);
  const store={async authenticate(h:string){return keys.get(h)??null;},async getResource(_p:Principal,id:string){const v=rows.get(id);if(!v)throw new AppError('NOT_FOUND','missing',404);return v;}};
  const broker=new TerminalBroker(store);const app=new Hono<{Variables:{principal:Principal;tokenHash:string}}>();
  app.onError((error,c)=>c.json({error:{code:error instanceof AppError?error.code:'INVALID_INPUT',message:'Terminal request failed'}},error instanceof AppError?error.status as 400:400));
@@ -19,7 +19,8 @@ test('terminal HTTP validates private route contracts, no-store and command scop
  registerTerminalRoutes(app,broker);
  const post=(path:string,body:unknown,key='viewer')=>app.request('/api'+path,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify(body)});
  assert.equal((await app.request('/api/terminals')).status,401);
- const open=await post('/terminals',{projectId:'p',threadId:'t',targetId:'s',requestId:'one',mode:'observe'});assert.equal(open.status,201);assert.equal(open.headers.get('cache-control'),'no-store');const session=await open.json() as {id:string};
+ assert.equal((await post('/terminals',{projectId:'p',threadId:'t',targetId:'s',requestId:'legacy',mode:'observe'})).status,400,'the removed project field is rejected');
+ const open=await post('/terminals',{threadId:'t',targetId:'s',requestId:'one',mode:'observe'});assert.equal(open.status,201);assert.equal(open.headers.get('cache-control'),'no-store');const session=await open.json() as {id:string};
  const claim=await post('/runtime/s/terminals/claim',{},'source');const task=await claim.json() as {lease:string};assert.ok(task.lease);
  const frame={seq:1,encoding:'ansi',width:100,height:30,full:true,bytes:Buffer.from('screen').toString('base64')};
  assert.equal((await post(`/runtime/s/terminals/${session.id}/exchange`,{lease:task.lease,afterCommand:0,frames:[frame]},'source')).status,200);

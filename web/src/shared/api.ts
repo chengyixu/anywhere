@@ -6,7 +6,6 @@ import {
   PrincipalSchema,
   HealthSchema,
   SessionBindingSchema,
-  SessionBindingInputSchema,
   SearchQuerySchema,
   SearchResultSchema,
   EmbeddingStatusSchema,
@@ -34,7 +33,6 @@ import {
   type ResourceInput,
   type ResourcePatch,
   type RunInput,
-  type SessionBindingInput,
   type SearchQuery,
   type SocialBindingInput,
   type Run,
@@ -76,7 +74,7 @@ export function normalizeOrigin(value: string): string {
   return url.origin;
 }
 
-export type AttachmentScope = Pick<AttachmentInput, 'projectId' | 'threadId'>;
+export type AttachmentScope = Pick<AttachmentInput, 'threadId'>;
 export const attachmentAccept = AttachmentInputSchema.shape.mimeType.options.join(',');
 const fileMediaTypes: Record<string, AttachmentInput['mimeType']> = {
   txt: 'text/plain', md: 'text/markdown', markdown: 'text/markdown', json: 'application/json',
@@ -96,7 +94,7 @@ export function attachmentInput(scope: AttachmentScope, file: File): AttachmentI
 export function confirmsRun(run: Run, input: RunInput): boolean {
   const expected = input.attachmentIds ?? [];
   const actual = run.attachmentIds ?? [];
-  return run.projectId === input.projectId && run.threadId === input.threadId &&
+  return run.threadId === input.threadId &&
     run.requestId === input.requestId && actual.length === expected.length &&
     actual.every((id, index) => id === expected[index]);
 }
@@ -230,12 +228,6 @@ export class AnywhereApi {
   bindings() {
     return this.json('/bindings', z.array(SessionBindingSchema));
   }
-  createBinding(input: SessionBindingInput) {
-    return this.json('/bindings', SessionBindingSchema, {
-      method: 'POST',
-      body: JSON.stringify(SessionBindingInputSchema.parse(input)),
-    });
-  }
   syncArchive() {
     return this.json('/archive/sync', ArchiveSyncResultSchema, {
       method: 'POST',
@@ -247,16 +239,12 @@ export class AnywhereApi {
       body: JSON.stringify(SearchQuerySchema.parse(input)),
     });
   }
-  indexStatus(projectId: string) {
-    return this.json(
-      `/context/index/status?${new URLSearchParams({ projectId: IdSchema.parse(projectId) })}`,
-      EmbeddingStatusSchema,
-    );
+  indexStatus() {
+    return this.json('/context/index/status', EmbeddingStatusSchema);
   }
-  rebuildIndex(projectId: string) {
+  rebuildIndex() {
     return this.json('/context/index/rebuild', ReindexResultSchema, {
       method: 'POST',
-      body: JSON.stringify({ projectId: IdSchema.parse(projectId) }),
     });
   }
   fetchContext(id: string) {
@@ -265,17 +253,17 @@ export class AnywhereApi {
       z.array(ContextItemSchema),
     );
   }
-  catchup(projectId: string, consumer: string) {
+  catchup(consumer: string) {
     return this.json(
-      `/context/catchup?${new URLSearchParams({ projectId, consumer, limit: '30' })}`,
+      `/context/catchup?${new URLSearchParams({ consumer, limit: '30' })}`,
       ContextPageSchema,
     );
   }
-  ack(projectId: string, consumer: string, through: number) {
+  ack(consumer: string, through: number) {
     return this.json('/context/ack', CursorResultSchema, {
       method: 'POST',
       body: JSON.stringify(
-        CursorAckSchema.parse({ projectId, consumer, through }),
+        CursorAckSchema.parse({ consumer, through }),
       ),
     });
   }
@@ -301,21 +289,19 @@ export class AnywhereApi {
   uploadAttachment(scope: AttachmentScope, file: File) {
     const input = attachmentInput(scope, file);
     const form = new FormData();
-    form.set('projectId', input.projectId);
     form.set('threadId', input.threadId);
     form.set('file', file.type === input.mimeType ? file : new File([file], file.name, { type: input.mimeType }));
     return this.json('/attachments', AttachmentSchema, { method: 'POST', body: form }).then(attachment => {
-      if (attachment.projectId !== input.projectId || attachment.threadId !== input.threadId)
+      if (attachment.threadId !== input.threadId)
         throw new ApiError('invalid_response', 'Core returned an attachment outside the requested conversation.');
       return attachment;
     });
   }
   attachment(scope: AttachmentScope, id: string, signal?: AbortSignal) {
     const attachmentId = IdSchema.parse(id);
-    const projectId = IdSchema.parse(scope.projectId);
     const threadId = IdSchema.parse(scope.threadId);
     return this.json(`/attachments/${encodeURIComponent(attachmentId)}`, AttachmentSchema, { signal }).then(attachment => {
-      if (attachment.id !== attachmentId || attachment.projectId !== projectId || attachment.threadId !== threadId)
+      if (attachment.id !== attachmentId || attachment.threadId !== threadId)
         throw new ApiError('invalid_response', 'Core returned an attachment outside the requested conversation.');
       return attachment;
     });

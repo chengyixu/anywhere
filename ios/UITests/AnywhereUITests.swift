@@ -2,7 +2,7 @@ import XCTest
 
 /// Runs only against the explicitly launched local contract server, never a production core.
 final class AnywhereUITests: XCTestCase {
-    @MainActor func testNativeProjectChatSearchRegistryAndDisconnect() throws {
+    @MainActor func testNativeChatSearchRegistryAndDisconnect() throws {
         let app = XCUIApplication()
         app.launch()
         let origin = app.textFields["coreOrigin"]
@@ -13,11 +13,8 @@ final class AnywhereUITests: XCTestCase {
         token.tap()
         token.typeText("native-ui-test")
         app.buttons["connect"].tap()
-        let project = app.buttons["Native UI project"]
-        XCTAssertTrue(project.waitForExistence(timeout: 10))
-        project.tap()
         let thread = app.buttons["Native UI thread"]
-        XCTAssertTrue(thread.waitForExistence(timeout: 5))
+        XCTAssertTrue(thread.waitForExistence(timeout: 10))
         thread.tap()
         let draft = app.textFields["messageDraft"]
         XCTAssertTrue(draft.waitForExistence(timeout: 5))

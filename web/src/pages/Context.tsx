@@ -12,18 +12,15 @@ import { dateTime, Empty, Field, Notice } from '../ui.js';
 
 export function Context({
   api,
-  projectId,
   resources,
 }: {
   api: AnywhereApi;
-  projectId: string;
   resources: Resource[];
 }) {
   const [index,setIndex]=useState<z.infer<typeof EmbeddingStatusSchema>|null>(null);
-  useEffect(()=>{let active=true;setIndex(null);void api.indexStatus(projectId).then(value=>{if(active)setIndex(value);}).catch(()=>{});return()=>{active=false;};},[api,projectId]);
+  useEffect(()=>{let active=true;setIndex(null);void api.indexStatus().then(value=>{if(active)setIndex(value);}).catch(()=>{});return()=>{active=false;};},[api]);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<SearchQuery['mode']>('hybrid');
-  const [scope, setScope] = useState('project');
   const [result, setResult] = useState<SearchResult | null>(null);
   const [original, setOriginal] = useState<ContextItem[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -39,14 +36,9 @@ export function Context({
     setOriginal(null);
     setResult(null);
     try {
-      const value = await api.search({
-        query,
-        mode,
-        limit: 12,
-        ...(scope === 'project' ? { projectId } : {}),
-      });
+      const value = await api.search({ query, mode, limit: 12 });
       if (current === generation.current) setResult(value);
-      if(scope==='project'){const status=await api.indexStatus(projectId).catch(()=>null);if(current===generation.current)setIndex(status);}
+      const status=await api.indexStatus().catch(()=>null);if(current===generation.current)setIndex(status);
     } catch (cause) {
       if (current === generation.current) setError(errorMessage(cause));
     } finally {
@@ -83,19 +75,6 @@ export function Context({
           />
         </Field>
         <div className="search-controls">
-          <Field label="Search scope">
-            <select
-              value={scope}
-              onChange={(event) => {
-                setScope(event.target.value);
-                setResult(null);
-                setOriginal(null);
-              }}
-            >
-              <option value="project">Current project</option>
-              <option value="all">All authorized projects</option>
-            </select>
-          </Field>
           <Field label="Search method">
             <select
               value={mode}
@@ -110,15 +89,13 @@ export function Context({
           </Field>
           <button
             className="primary"
-            disabled={
-              busy || !query.trim() || (scope === 'project' && !projectId)
-            }
+            disabled={busy || !query.trim()}
           >
             {busy ? 'Searching…' : 'Search'}
           </button>
         </div>
       </form>
-      {index&&<Notice>Project semantic coverage: {index.indexed} of {index.total} records indexed · {index.pending} pending · {index.failed} deferred after errors.</Notice>}
+      {index&&<Notice>Semantic coverage: {index.indexed} of {index.total} records indexed · {index.pending} pending · {index.failed} deferred after errors.</Notice>}
       {error && <Notice error>{error}</Notice>}
       {result?.semantic === 'unavailable' && (
         <Notice>
@@ -150,14 +127,14 @@ export function Context({
           </div>
           {result.hits.length === 0 ? (
             <Empty title="No matching context">
-              <p>Try a different phrase or search all authorized projects.</p>
+              <p>Try a different phrase or search method.</p>
             </Empty>
           ) : (
             result.hits.map((hit) => (
               <article className="evidence-hit surface" key={hit.item.id}>
                 <div className="message-meta">
                   <strong>
-                    {name(hit.item.projectId)} / {name(hit.item.threadId)}
+                    {name(hit.item.threadId)}
                   </strong>
                   <time dateTime={hit.item.occurredAt}>
                     {hit.item.metadata.occurrenceTime==='unknown'?'Observed/imported: ':''}{dateTime(hit.item.occurredAt)}{hit.item.metadata.occurrenceTime==='unknown'?' · original time unknown':''}
@@ -225,10 +202,12 @@ export function Context({
                     <dt>Archive</dt>
                     <dd>{item.archiveId}</dd>
                   </div>
-                  <div>
-                    <dt>Source</dt>
-                    <dd>{name(item.sourceId)}</dd>
-                  </div>
+                  {item.sourceId && (
+                    <div>
+                      <dt>Source</dt>
+                      <dd>{name(item.sourceId)}</dd>
+                    </div>
+                  )}
                   <div>
                     <dt>Native session</dt>
                     <dd>{item.nativeSessionId}</dd>

@@ -90,9 +90,6 @@ public struct AnywhereAPI: Sendable {
         _ = try await request(Ok.self, path: ["resources", id], method: "DELETE")
     }
     public func bindings() async throws -> [SessionBinding] { try await request([SessionBinding].self, path: ["bindings"]) }
-    public func createBinding(_ input: SessionBindingInput) async throws -> SessionBinding {
-        try await request(SessionBinding.self, path: ["bindings"], method: "POST", body: encode(input))
-    }
     public func bindSocial(_ input: SocialBindingInput) async throws -> Resource {
         try await request(Resource.self, path: ["socials", "bindings"], method: "POST", body: encode(input))
     }
@@ -138,16 +135,14 @@ public struct AnywhereAPI: Sendable {
     public func context(id: String, neighbors: Int = 2) async throws -> [ContextItem] {
         try await request([ContextItem].self, path: ["context", id], query: [URLQueryItem(name: "neighbors", value: String(neighbors))])
     }
-    public func catchup(projectID: String, consumer: String, limit: Int = 30) async throws -> ContextPage {
-        try await request(ContextPage.self, path: ["context", "catchup"], query: [URLQueryItem(name: "projectId", value: projectID), URLQueryItem(name: "consumer", value: consumer), URLQueryItem(name: "limit", value: String(limit))])
+    public func catchup(consumer: String, limit: Int = 30) async throws -> ContextPage {
+        try await request(ContextPage.self, path: ["context", "catchup"], query: [URLQueryItem(name: "consumer", value: consumer), URLQueryItem(name: "limit", value: String(limit))])
     }
     public func uploadAttachment(_ input: AttachmentInput, bytes: Data) async throws -> Attachment {
         try AttachmentFile.validate(name: input.name, mimeType: input.mimeType, bytes: bytes)
         let boundary = "Anywhere-" + UUID().uuidString
         var body = Data()
-        for (name, value) in [("projectId", input.projectId), ("threadId", input.threadId)] {
-            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
-        }
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"threadId\"\r\n\r\n\(input.threadId)\r\n".utf8))
         let filename = input.name.replacingOccurrences(of: "\"", with: "%22")
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(input.mimeType)\r\n\r\n".utf8))
         body.append(bytes)

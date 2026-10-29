@@ -103,7 +103,7 @@ def main():
                        '-disableAutomaticPackageResolution', '-skipPackageUpdates',
                        '-test-timeouts-enabled', 'YES', '-default-test-execution-time-allowance', '60',
                        '-maximum-test-execution-time-allowance', '90',
-                       '-only-testing:AnywhereUITests/AnywhereUITests/testNativeProjectChatSearchRegistryAndDisconnect',
+                       '-only-testing:AnywhereUITests/AnywhereUITests/testNativeChatSearchRegistryAndDisconnect',
                        'CODE_SIGNING_ALLOWED=YES', 'CODE_SIGNING_REQUIRED=YES', 'CODE_SIGN_IDENTITY=-',
                        'CODE_SIGN_STYLE=Manual', 'DEVELOPMENT_TEAM=', 'test']
             report['xcodebuildExitCode'] = run_bounded(command, evidence / 'xcodebuild.log',

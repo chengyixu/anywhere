@@ -9,7 +9,6 @@ import Observation
     public private(set) var isOpening = false
     public private(set) var isReleasing = false
     public private(set) var hasMore = false
-    public let projectID: String
     public let threadID: String
     private let api: AnywhereAPI
     private var generation = 0
@@ -20,8 +19,8 @@ import Observation
     private var queuedInputs = 0
     private var queuedBytes = 0
 
-    public init(api: AnywhereAPI, projectID: String, threadID: String) {
-        self.api = api; self.projectID = projectID; self.threadID = threadID
+    public init(api: AnywhereAPI, threadID: String) {
+        self.api = api; self.threadID = threadID
     }
     public var isConnected: Bool { session.map { ["opening", "active"].contains($0.state) } == true }
     public var canOpen: Bool { !isOpening && !isReleasing && !isConnected }
@@ -35,13 +34,13 @@ import Observation
         isOpening = true; error = nil; session = nil; frames = []; cursor = 0; hasMore = false
         defer { isOpening = false }
         do {
-            let opened = try await api.openTerminal(TerminalOpenInput(requestId: UUID().uuidString, projectId: projectID, threadId: threadID, targetId: targetID, mode: mode, cols: cols, rows: rows))
+            let opened = try await api.openTerminal(TerminalOpenInput(requestId: UUID().uuidString, threadId: threadID, targetId: targetID, mode: mode, cols: cols, rows: rows))
             guard current == generation, !Task.isCancelled else {
                 _ = await closeOnce(id: opened.id)
                 return
             }
             session = opened
-            guard opened.projectId == projectID, opened.threadId == threadID, opened.targetId == targetID,
+            guard opened.threadId == threadID, opened.targetId == targetID,
                   opened.mode == mode, !opened.id.isEmpty, !opened.sourceId.isEmpty,
                   ["opening", "active"].contains(opened.state) else {
                 await endUnknown("The terminal open response was invalid. Reopen explicitly after checking the native session.")
@@ -168,7 +167,7 @@ import Observation
         }.value
     }
     private func matches(_ value: TerminalSession, _ expected: TerminalSession) -> Bool {
-        value.id == expected.id && value.projectId == projectID && value.threadId == threadID &&
+        value.id == expected.id && value.threadId == threadID &&
         value.targetId == expected.targetId && value.sourceId == expected.sourceId && value.mode == expected.mode
     }
 }

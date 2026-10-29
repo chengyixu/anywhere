@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
     let attachment = nativeAttachment(name: "计划.png", mimeType: "image/png", extraction: "unsupported")
     let bytes = Data([137, 80, 78, 71, 13, 10, 26, 10, 0, 255])
     let transport = AttachmentTransport([.json(try JSONEncoder().encode(attachment), 201)])
-    let result = try await attachmentAPI(transport).uploadAttachment(AttachmentInput(projectId: "project-1", threadId: "thread-1", name: "计划.png", mimeType: "image/png"), bytes: bytes)
+    let result = try await attachmentAPI(transport).uploadAttachment(AttachmentInput(threadId: "thread-1", name: "计划.png", mimeType: "image/png"), bytes: bytes)
     #expect(result.id == "attachment-1")
     #expect(result.extraction == "unsupported")
     let request = try #require(await transport.requests.first)
@@ -19,7 +19,6 @@ import UniformTypeIdentifiers
     #expect(contentType.hasPrefix("multipart/form-data; boundary="))
     let boundary = String(contentType.dropFirst("multipart/form-data; boundary=".count))
     let body = try #require(request.httpBody)
-    #expect(body.range(of: Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"projectId\"\r\n\r\nproject-1\r\n".utf8)) != nil)
     #expect(body.range(of: Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"threadId\"\r\n\r\nthread-1\r\n".utf8)) != nil)
     let fileHeader = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"计划.png\"\r\nContent-Type: image/png\r\n\r\n".utf8)
     let range = try #require(body.range(of: fileHeader))
@@ -45,18 +44,18 @@ import UniformTypeIdentifiers
     let api = attachmentAPI(transport)
     for name in ["", "../note.txt", "folder\\note.txt", "note\r\nInjected: header.txt", "encoded%22quote.txt", "encoded%0anewline.txt", "encoded%0Dnewline.txt", ".", ".."] {
         do {
-            _ = try await api.uploadAttachment(AttachmentInput(projectId: "p", threadId: "t", name: name, mimeType: "text/plain"), bytes: Data("note".utf8))
+            _ = try await api.uploadAttachment(AttachmentInput(threadId: "t", name: name, mimeType: "text/plain"), bytes: Data("note".utf8))
             Issue.record("An unsafe filename was accepted")
         } catch let error as AttachmentFileError { #expect(error == .invalidName) }
     }
     for bytes in [Data(), Data(repeating: 0, count: 10 * 1024 * 1024 + 1)] {
         do {
-            _ = try await api.uploadAttachment(AttachmentInput(projectId: "p", threadId: "t", name: "note.txt", mimeType: "text/plain"), bytes: bytes)
+            _ = try await api.uploadAttachment(AttachmentInput(threadId: "t", name: "note.txt", mimeType: "text/plain"), bytes: bytes)
             Issue.record("Invalid file size was accepted")
         } catch let error as AttachmentFileError { #expect(error == .invalidSize) }
     }
     do {
-        _ = try await api.uploadAttachment(AttachmentInput(projectId: "p", threadId: "t", name: "script.html", mimeType: "text/html"), bytes: Data("<html>".utf8))
+        _ = try await api.uploadAttachment(AttachmentInput(threadId: "t", name: "script.html", mimeType: "text/html"), bytes: Data("<html>".utf8))
         Issue.record("Unsupported media type was accepted")
     } catch let error as AttachmentFileError { #expect(error == .unsupportedType) }
     #expect(await transport.requests.isEmpty)
@@ -181,7 +180,7 @@ import UniformTypeIdentifiers
 
 @Test @MainActor func oldTextOnlyDraftsRemainRecoverable() throws {
     let store = AttachmentDraftStore()
-    try store.write(Data(#"{"draft":{"projectId":"project-1","threadId":"thread-1","text":"Existing note","requestId":"old-request"},"unconfirmed":false}"#.utf8), key: "thread")
+    try store.write(Data(#"{"draft":{"threadId":"thread-1","text":"Existing note","requestId":"old-request"},"unconfirmed":false}"#.utf8), key: "thread")
     let restored = try attachmentConversation(AttachmentTransport([]), store: store)
     #expect(restored.text == "Existing note")
     #expect(restored.attachments.isEmpty)
@@ -218,7 +217,7 @@ import UniformTypeIdentifiers
 
 @Test @MainActor func persistedAttachmentsCannotRecoverIntoAnotherThreadScope() throws {
     let store = AttachmentDraftStore()
-    try store.write(Data(#"{"draft":{"projectId":"project-1","threadId":"thread-1","text":"Existing note","requestId":"old-request"},"unconfirmed":false,"attachments":[{"projectId":"project-1","threadId":"another-thread","name":"note.txt","mimeType":"text/plain","id":"a","ownerId":"owner-1","size":10,"sha256":"hash","createdAt":"2026-10-14T00:00:00.000Z","extraction":"text"}]}"#.utf8), key: "thread")
+    try store.write(Data(#"{"draft":{"threadId":"thread-1","text":"Existing note","requestId":"old-request"},"unconfirmed":false,"attachments":[{"threadId":"another-thread","name":"note.txt","mimeType":"text/plain","id":"a","ownerId":"owner-1","size":10,"sha256":"hash","createdAt":"2026-10-14T00:00:00.000Z","extraction":"text"}]}"#.utf8), key: "thread")
     #expect(throws: ConnectionError.self) { try attachmentConversation(AttachmentTransport([]), store: store) }
 }
 
@@ -307,7 +306,7 @@ private actor PausedAttachmentTransport: HTTPTransport {
     let name = "计划\".txt"
     let bytes = Data("Original file contents\n原文".utf8)
     let transport = AttachmentTransport([.json(try JSONEncoder().encode(nativeAttachment(name: name)), 201)])
-    _ = try await attachmentAPI(transport).uploadAttachment(AttachmentInput(projectId: "project-1", threadId: "thread-1", name: name, mimeType: "text/plain"), bytes: bytes)
+    _ = try await attachmentAPI(transport).uploadAttachment(AttachmentInput(threadId: "thread-1", name: name, mimeType: "text/plain"), bytes: bytes)
     let request = try #require(await transport.requests.first)
     let wire: [String: String] = ["contentType": try #require(request.value(forHTTPHeaderField: "Content-Type")), "body": try #require(request.httpBody).base64EncodedString()]
     let process = Process()
@@ -317,7 +316,7 @@ private actor PausedAttachmentTransport: HTTPTransport {
     const wire=JSON.parse(readFileSync(0,'utf8'));
     const form=await new Response(Buffer.from(wire.body,'base64'),{headers:{'content-type':wire.contentType}}).formData();
     const file=form.get('file');
-    process.stdout.write(JSON.stringify({projectId:form.get('projectId'),threadId:form.get('threadId'),name:file.name,mimeType:file.type,bytes:Buffer.from(await file.arrayBuffer()).toString('base64')}));
+    process.stdout.write(JSON.stringify({threadId:form.get('threadId'),name:file.name,mimeType:file.type,bytes:Buffer.from(await file.arrayBuffer()).toString('base64')}));
     """]
     let input = Pipe(), output = Pipe(), errors = Pipe()
     process.standardInput = input; process.standardOutput = output; process.standardError = errors
@@ -330,7 +329,6 @@ private actor PausedAttachmentTransport: HTTPTransport {
     #expect(process.terminationStatus == 0, "Multipart parser failed: \(String(decoding: errorData, as: UTF8.self))")
     guard process.terminationStatus == 0 else { return }
     let parsed = try JSONDecoder().decode([String: String].self, from: data)
-    #expect(parsed["projectId"] == "project-1")
     #expect(parsed["threadId"] == "thread-1")
     #expect(parsed["name"] == name)
     #expect(parsed["mimeType"] == "text/plain")
@@ -344,7 +342,7 @@ private actor PausedAttachmentTransport: HTTPTransport {
     metadata.size = bytes.count
     metadata.extractionInfo = AttachmentExtractionInfo(method: "ocr", truncated: true, notice: "Only the first page was extracted.")
     let transport = AttachmentTransport([.json(try JSONEncoder().encode(metadata), 200), .json(try JSONEncoder().encode(metadata), 200), .json(bytes, 200)])
-    let history = AttachmentHistory(api: attachmentAPI(transport), projectID: metadata.projectId, threadID: metadata.threadId)
+    let history = AttachmentHistory(api: attachmentAPI(transport), threadID: metadata.threadId)
     await history.load(id: metadata.id)
     #expect(history.metadata[metadata.id]?.name == metadata.name)
     #expect(history.metadata[metadata.id]?.extractionLabel.contains("OCR") == true)
@@ -361,7 +359,7 @@ private actor PausedAttachmentTransport: HTTPTransport {
     var foreign = nativeAttachment()
     foreign.threadId = "another-thread"
     let transport = AttachmentTransport([.json(try JSONEncoder().encode(foreign), 200)])
-    let history = AttachmentHistory(api: attachmentAPI(transport), projectID: "project-1", threadID: "thread-1")
+    let history = AttachmentHistory(api: attachmentAPI(transport), threadID: "thread-1")
     let foreignDownload = await history.download(id: foreign.id)
     #expect(foreignDownload == nil)
     #expect(history.metadata.isEmpty)
@@ -369,16 +367,16 @@ private actor PausedAttachmentTransport: HTTPTransport {
     var invalid = nativeAttachment(name: "../unsafe.txt")
     invalid.size = 1
     let invalidTransport = AttachmentTransport([.json(try JSONEncoder().encode(invalid), 200), .json(Data([1]), 200)])
-    let invalidHistory = AttachmentHistory(api: attachmentAPI(invalidTransport), projectID: "project-1", threadID: "thread-1")
+    let invalidHistory = AttachmentHistory(api: attachmentAPI(invalidTransport), threadID: "thread-1")
     #expect(await invalidHistory.download(id: invalid.id) == nil)
     let mismatch = AttachmentTransport([.json(try JSONEncoder().encode(nativeAttachment()), 200), .json(Data([1]), 200)])
-    let mismatchHistory = AttachmentHistory(api: attachmentAPI(mismatch), projectID: "project-1", threadID: "thread-1")
+    let mismatchHistory = AttachmentHistory(api: attachmentAPI(mismatch), threadID: "thread-1")
     #expect(await mismatchHistory.download(id: "attachment-1") == nil)
     #expect(mismatchHistory.errors["attachment-1"] != nil)
 }
 
 private func nativeAttachment(name: String = "note.txt", mimeType: String = "text/plain", text: String? = nil, extraction: String = "text") -> AnywhereCore.Attachment {
-    AnywhereCore.Attachment(projectId: "project-1", threadId: "thread-1", name: name, mimeType: mimeType, id: "attachment-1", ownerId: "owner-1", size: 10, sha256: String(repeating: "a", count: 64), createdAt: "2026-10-14T00:00:00.000Z", text: text, extraction: extraction)
+    AnywhereCore.Attachment(threadId: "thread-1", name: name, mimeType: mimeType, id: "attachment-1", ownerId: "owner-1", size: 10, sha256: String(repeating: "a", count: 64), createdAt: "2026-10-14T00:00:00.000Z", text: text, extraction: extraction)
 }
 
 private func attachmentAPI(_ transport: any HTTPTransport) -> AnywhereAPI {
@@ -386,7 +384,7 @@ private func attachmentAPI(_ transport: any HTTPTransport) -> AnywhereAPI {
 }
 
 @MainActor private func attachmentConversation(_ transport: any HTTPTransport, store: AttachmentDraftStore) throws -> ThreadConversation {
-    try ThreadConversation(api: attachmentAPI(transport), projectID: "project-1", threadID: "thread-1", persistence: store, storageKey: "thread")
+    try ThreadConversation(api: attachmentAPI(transport), threadID: "thread-1", persistence: store, storageKey: "thread")
 }
 
 @MainActor private final class AttachmentDraftStore: SecureStore {
@@ -416,7 +414,7 @@ private actor AttachmentTransport: HTTPTransport {
         case .json(let body, let code): data = body; status = code
         case .acceptRun:
             let input = try JSONDecoder().decode(RunInput.self, from: request.httpBody!)
-            let run = Run(id: "run-1", ownerId: "owner-1", projectId: input.projectId, threadId: input.threadId, requestId: input.requestId, input: input.input, output: "", mode: input.mode, targetId: input.targetId, attachmentIds: input.attachmentIds, state: "queued", createdAt: "2026-10-14T00:00:00.000Z", updatedAt: "2026-10-14T00:00:00.000Z")
+            let run = Run(id: "run-1", ownerId: "owner-1", threadId: input.threadId, requestId: input.requestId, input: input.input, output: "", mode: input.mode, targetId: input.targetId, attachmentIds: input.attachmentIds, state: "queued", createdAt: "2026-10-14T00:00:00.000Z", updatedAt: "2026-10-14T00:00:00.000Z")
             data = try JSONEncoder().encode(run); status = 202
         }
         return (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)

@@ -414,19 +414,19 @@ button[aria-current='page'] {
   color: var(--accent);
   background: var(--accent-soft);
 }
-.sidebar-project {
+.sidebar-thread {
   border-top: 1px solid var(--border);
   margin-top: 28px;
   padding-top: 10px;
 }
-.sidebar-project strong,
-.sidebar-project p {
+.sidebar-thread strong,
+.sidebar-thread p {
   display: block;
   padding-inline: 12px;
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.sidebar-project p {
+.sidebar-thread p {
   color: var(--muted);
   margin-top: 4px;
 }
@@ -1104,7 +1104,7 @@ dialog::backdrop {
     height: 27px;
   }
   .sidebar > .workspace-label,
-  .sidebar-project,
+  .sidebar-thread,
   .sidebar-footer .identity,
   .sidebar-footer > div {
     display: none;

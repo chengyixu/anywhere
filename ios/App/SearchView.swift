@@ -3,23 +3,16 @@ import AnywhereCore
 
 struct SearchView: View {
     @State private var search: ContextSearch
-    let registry: ResourceRegistry
     @State private var query = ""
-    @State private var projectID = ""
     @State private var mode = "hybrid"
     @State private var selected: ContextItem?
-    init(api: AnywhereAPI, registry: ResourceRegistry) {
+    init(api: AnywhereAPI) {
         _search = State(initialValue: ContextSearch(api: api))
-        self.registry = registry
     }
     var body: some View {
         NavigationStack {
             List {
-                Section("Search scope") {
-                    Picker("Project", selection: $projectID) {
-                        Text("All authorized projects").tag("")
-                        ForEach(registry.projects, id: \.id) { Text($0.name).tag($0.id) }
-                    }
+                Section("Search memory") {
                     Picker("Method", selection: $mode) {
                         Text("Hybrid").tag("hybrid")
                         Text("Keyword").tag("lexical")
@@ -41,20 +34,19 @@ struct SearchView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(hit.item.text).lineLimit(5).foregroundStyle(.primary)
                                 Text("\(hit.item.role.capitalized) · \(hit.item.displayTime)").font(.caption).foregroundStyle(.secondary)
-                                Text("Source \(hit.item.sourceId) · Archive \(hit.item.archiveId)").font(.caption2).foregroundStyle(.secondary)
+                                Text("Source \(hit.item.sourceId ?? "unknown") · Archive \(hit.item.archiveId)").font(.caption2).foregroundStyle(.secondary)
                                 Text(hit.methods.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary)
                                 if hit.item.cut { Label("Original content is truncated", systemImage: "scissors").font(.caption).foregroundStyle(.secondary) }
                             }.padding(.vertical, 4)
                         }
                     }
                 } else if !search.isSearching {
-                    ContentUnavailableView("Recall the original", systemImage: "text.magnifyingglass", description: Text("Search within a project or across your authorized projects. Open a result to inspect its original context and provenance."))
+                    ContentUnavailableView("Recall the original", systemImage: "text.magnifyingglass", description: Text("Search all of your memory. Open a result to inspect its original context and provenance."))
                 }
             }
             .navigationTitle("Search")
             .searchable(text: $query, prompt: "Find a message, idea, or decision")
             .onSubmit(of: .search) { performSearch() }
-            .onChange(of: projectID) { _, _ in search.clear() }
             .onChange(of: mode) { _, _ in search.clear() }
             .sheet(isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
                 if let selected { OriginalContextView(item: selected, search: search) }
@@ -62,7 +54,7 @@ struct SearchView: View {
         }
     }
     private func performSearch() {
-        Task { await search.search(text: query, projectID: projectID.isEmpty ? nil : projectID, mode: mode) }
+        Task { await search.search(text: query, mode: mode) }
     }
 }
 
@@ -97,9 +89,8 @@ struct EvidenceView: View {
             Text(item.text).textSelection(.enabled)
             if item.cut { Label("Truncated at source", systemImage: "scissors").font(.caption) }
             DisclosureGroup("Provenance") {
-                LabeledContent("Project", value: item.projectId)
                 LabeledContent("Thread", value: item.threadId)
-                LabeledContent("Source", value: item.sourceId)
+                LabeledContent("Source", value: item.sourceId ?? "Unknown")
                 LabeledContent("Native session", value: item.nativeSessionId)
                 LabeledContent("Archive", value: item.archiveId)
                 LabeledContent("Context ID", value: item.id)

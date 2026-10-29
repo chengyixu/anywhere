@@ -5,11 +5,11 @@ import { AnywhereService } from './service.js';
 import { SearchResultSchema, type ContextItem, type Principal, type Run, type SearchHit, type SearchQuery } from '../contracts/index.js';
 import { AppError, type AgentTools, type Embeddings, type Store } from '../domain/ports.js';
 
-const principal:Principal={ownerId:'owner',subjectId:'phone',admin:false,projectIds:['project']};
-const query:SearchQuery={query:'review color',projectId:'project',limit:12,mode:'hybrid'};
+const principal:Principal={ownerId:'owner',subjectId:'phone',admin:false};
+const query:SearchQuery={query:'review color',limit:12,mode:'hybrid'};
 const timestamp='2026-10-17T00:00:00.000Z';
 const hit=(id:string,method:string,sequence=1):SearchHit=>({
-  item:{id,ownerId:'owner',projectId:'project',threadId:'thread',sourceId:'source',nativeSessionId:'session',archiveId:`archive-${id}`,role:'user',text:`Retained ${id} evidence`,occurredAt:timestamp,sequence,cut:false,metadata:{}},
+  item:{id,ownerId:'owner',threadId:'thread',sourceId:'source',nativeSessionId:'session',archiveId:`archive-${id}`,role:'user',text:`Retained ${id} evidence`,occurredAt:timestamp,sequence,cut:false,metadata:{}},
   score:100,methods:[method],
 });
 const lexicalHit=hit('lexical','lexical');
@@ -121,7 +121,7 @@ for(const branch of ['lexical','embedding','vector'] as const)test(`${branch} do
 
 test('a domain denial takes precedence over another backend outage',async()=>{
   for(const denied of ['lexical','vector'] as const){
-    const denial=new AppError('FORBIDDEN','Project grant required',403);
+    const denial=new AppError('FORBIDDEN','Grant required',403);
     const {service}=fixture({searchLexical:async()=>{throw denied==='lexical'?denial:timeout();},searchVector:async()=>{throw denied==='vector'?denial:providerFailure();}});
     await assert.rejects(service.search(principal,query),error=>error===denial);
   }
@@ -130,14 +130,14 @@ test('a domain denial takes precedence over another backend outage',async()=>{
 test('lexical mode does not start semantic retrieval',async()=>{
   const {service,calls}=fixture({},async()=>{throw providerFailure();});
   assert.deepEqual(await service.search(principal,{...query,mode:'lexical'}),{hits:[{...lexicalHit,score:1/61}],semantic:'not_requested'});
-  assert.deepEqual(calls.lexical,[[principal,'review color','project',12]]);assert.deepEqual(calls.embed,[]);assert.deepEqual(calls.vector,[]);
+  assert.deepEqual(calls.lexical,[[principal,'review color',12]]);assert.deepEqual(calls.embed,[]);assert.deepEqual(calls.vector,[]);
 });
 
-test('semantic mode does not start lexical retrieval and preserves the configured scope and model',async()=>{
+test('semantic mode does not start lexical retrieval and preserves the owner scope and configured model',async()=>{
   const {service,calls}=fixture({searchLexical:async()=>{throw timeout();}});
-  assert.deepEqual(await service.search(principal,{...query,mode:'semantic',projectId:undefined}),{hits:[{...semanticHit,score:1/61}],semantic:'ready'});
+  assert.deepEqual(await service.search(principal,{...query,mode:'semantic'}),{hits:[{...semanticHit,score:1/61}],semantic:'ready'});
   assert.deepEqual(calls.lexical,[]);assert.deepEqual(calls.embed,[[['review color'],'query']]);
-  assert.deepEqual(calls.vector,[[principal,[1,0],'configured-model',undefined,12]]);
+  assert.deepEqual(calls.vector,[[principal,[1,0],'configured-model',12]]);
 });
 
 for(const mode of ['lexical','semantic'] as const)test(`${mode} mode rejects when its only requested backend fails`,async()=>{
@@ -161,17 +161,15 @@ test('hybrid retains reciprocal rank fusion, method deduplication, sequence ties
 
 for(const mode of ['discuss','work'] as const)test(`${mode} dispatch receives semantic core memory and the lexical outage notice`,async()=>{
   const f=fixture({searchLexical:async()=>{throw timeout();}});
-  const run:Run={id:'run',ownerId:'owner',projectId:'project',threadId:'thread',input:'review color',requestId:'request',mode,state:'running',output:'',createdAt:timestamp,updatedAt:timestamp};
+  const run:Run={id:'run',ownerId:'owner',threadId:'thread',input:'review color',requestId:'request',mode,state:'running',output:'',createdAt:timestamp,updatedAt:timestamp};
   let prepared:AgentTools['preparedMemory'];let finished:Run|undefined;
   const store={
     ...f.store,
-    async ownerPrincipals(){return [{...principal,admin:true,projectIds:[]}]},async authenticate(){return principal;},
-    async getRun(){return run;},async claimRun(){return run;},async authorizeRun(){return principal;},async ownerMemoryPrincipalForRun(){return {...principal,admin:true,projectIds:[]};},async recentContext(){return [];},async recentOwnerContext(){return [];},
+    async ownerPrincipals(){return [{...principal,admin:true}]},async authenticate(){return principal;},
+    async getRun(){return run;},async claimRun(){return run;},async authorizeRun(){return principal;},async recentContext(){return [];},
     async fetchContext(_p:Principal,id:string){return id===semanticHit.item.id?[semanticHit.item]:[];},
-    async listResources(_p:Principal,kind?:string){return kind==='project'?[{id:'project',ownerId:'owner',kind:'project' as const,name:'Project',enabled:true,config:{},capabilities:[],revision:1,createdAt:timestamp,updatedAt:timestamp}]:[{id:'source',ownerId:'owner',kind:'source' as const,name:'Hosted',enabled:true,config:{hostedThreadId:'thread'},capabilities:[],revision:1,createdAt:timestamp,updatedAt:timestamp}];},
-    async createBinding(){return {id:'binding',ownerId:'owner',sourceId:'source',projectId:'project',threadId:'thread',agent:'pi',nativeSessionId:'hosted:thread',gatewaySessionId:'opaque',createdAt:timestamp};},
     async updateRun(_id:string,state:Run['state'],output:string,error?:string){finished={...run,state,output,...(error?{error}:{})};return finished;}
-  } satisfies Pick<Store,'searchLexical'|'searchVector'|'getRun'|'claimRun'|'authorizeRun'|'ownerMemoryPrincipalForRun'|'authenticate'|'ownerPrincipals'|'listResources'|'recentContext'|'recentOwnerContext'|'fetchContext'|'createBinding'|'updateRun'>;
+  } satisfies Pick<Store,'searchLexical'|'searchVector'|'getRun'|'claimRun'|'authorizeRun'|'authenticate'|'ownerPrincipals'|'recentContext'|'fetchContext'|'updateRun'>;
   const service=new AnywhereService({store:store as unknown as Store,magpieContext:{async search(){throw new Error('not authorized');},async read(){throw new Error('not authorized');}},magpieOwnerId:'another-owner',embeddings:f.embeddings,agent:{async run(_run,tools){prepared=tools.preparedMemory;assert.equal(tools.nativeSearch,undefined);return 'Answer from retained semantic evidence';}}});
   assert.equal(await service.tick(),true);
   assert.equal(finished?.state,'completed',JSON.stringify(finished));assert.equal(finished?.output,'Answer from retained semantic evidence');
@@ -179,24 +177,22 @@ for(const mode of ['discuss','work'] as const)test(`${mode} dispatch receives se
   assert.doesNotMatch(prepared?.notice??'',/private-|57014/);
 });
 
-function dispatchFixture(options:{hits?:SearchHit[];recent?:ContextItem[];neighbors?:ContextItem[];inspect:(tools:AgentTools)=>Promise<void>|void;projectIds?:string[];native?:boolean}){
-  const run:Run={id:'run',ownerId:'owner',projectId:'project',threadId:'thread',input:'What have I been working on?',requestId:'request',mode:'discuss',state:'running',output:'',createdAt:timestamp,updatedAt:timestamp};
-  let finished:Run|undefined;let live={...principal,projectIds:options.projectIds??principal.projectIds};let enabled=true;
+function dispatchFixture(options:{hits?:SearchHit[];recent?:ContextItem[];neighbors?:ContextItem[];inspect:(tools:AgentTools)=>Promise<void>|void;native?:boolean}){
+  const run:Run={id:'run',ownerId:'owner',threadId:'thread',input:'What have I been working on?',requestId:'request',mode:'discuss',state:'running',output:'',createdAt:timestamp,updatedAt:timestamp};
+  let finished:Run|undefined;const live=principal;
   const store={
     async searchLexical(){return options.hits??[];},async searchVector(){return [];},
-    async getRun(){return run;},async claimRun(){return run;},async authorizeRun(){return live;},async ownerMemoryPrincipalForRun(){return {...live,admin:true,projectIds:[]};},async authenticate(){return live;},async ownerPrincipals(){return [{...live,admin:true,projectIds:[]}];},
-    async recentOwnerContext(){return (options.recent??[]).filter(item=>item.ownerId==='owner'&&enabled);},
+    async getRun(){return run;},async claimRun(){return run;},async authorizeRun(){return live;},async authenticate(){return live;},async ownerPrincipals(){return [{...live,admin:true}];},
+    async recentContext(){return (options.recent??[]).filter(item=>item.ownerId==='owner');},
     async fetchContext(_p:Principal,id:string){return [...(options.neighbors??[]),...(options.hits??[]).filter(hit=>hit.item.id===id).map(hit=>hit.item)];},
-    async listResources(_p:Principal,kind?:string){return kind==='project'?['project','other-project'].map(id=>({id,ownerId:'owner',kind:'project' as const,name:id,enabled,config:{},capabilities:[],revision:1,createdAt:timestamp,updatedAt:timestamp})):[{id:'source',ownerId:'owner',kind:'source' as const,name:'Hosted',enabled:true,config:{hostedThreadId:'thread'},capabilities:[],revision:1,createdAt:timestamp,updatedAt:timestamp}];},
-    async createBinding(){return {id:'binding',ownerId:'owner',sourceId:'source',projectId:'project',threadId:'thread',agent:'pi',nativeSessionId:'hosted:thread',gatewaySessionId:'opaque',createdAt:timestamp};},
     async updateRun(_id:string,state:Run['state'],output:string,error?:string){finished={...run,state,output,...(error?{error}:{})};return finished;},
-  } satisfies Pick<Store,'searchLexical'|'searchVector'|'getRun'|'claimRun'|'authorizeRun'|'ownerMemoryPrincipalForRun'|'authenticate'|'ownerPrincipals'|'recentOwnerContext'|'fetchContext'|'listResources'|'createBinding'|'updateRun'>;
+  } satisfies Pick<Store,'searchLexical'|'searchVector'|'getRun'|'claimRun'|'authorizeRun'|'authenticate'|'ownerPrincipals'|'recentContext'|'fetchContext'|'updateRun'>;
   const service=new AnywhereService({store:store as unknown as Store,magpieOwnerId:'owner',...(options.native?{magpieContext:{async search(){return {hits:[{agent:'codex',sessionId:'native-session',source:'gateway' as const,role:'user' as const,kind:'text',excerpt:'native original context'}],searched:2,total:2,cut:false,unread:false,notice:'Lexical only.'};},async read(_owner,input){return {agent:input.agent,sessionId:input.sessionId,parts:[{role:'user' as const,text:'native original context'}],cut:false,notice:'Exact identity.'};}}}:{}),agent:{async run(_run,tools){try{await options.inspect(tools);}catch(error){throw new AppError('TEST_FAILURE',error instanceof Error?error.message:String(error));}return 'Retained evidence answer';}}});
-  return {service,revoke(){live={...live,projectIds:['project']};},disable(){enabled=false;},enable(){enabled=true;},async dispatch(){assert.equal(await service.tick(),true);assert.equal(finished?.state,'completed',finished?.error);}};
+  return {service,async dispatch(){assert.equal(await service.tick(),true);assert.equal(finished?.state,'completed',finished?.error);}};
 }
 
 test('dispatch reserves distinct recent evidence despite four long old search hits',async()=>{
-  const old=Array.from({length:4},(_,index)=>({...hit(`old-${index}`,'lexical',index+1),item:{...hit(`old-${index}`,'lexical',index+1).item,text:`Old project ${index} `.repeat(1000)}}));
+  const old=Array.from({length:4},(_,index)=>({...hit(`old-${index}`,'lexical',index+1),item:{...hit(`old-${index}`,'lexical',index+1).item,text:`Old evidence ${index} `.repeat(1000)}}));
   const fresh={...hit('fresh','recent',100).item,text:'FRESH_MARKER: the new Herdr recall repair is underway'};
   let memory:AgentTools['preparedMemory'];
   await dispatchFixture({hits:old,recent:[fresh],inspect:tools=>{memory=tools.preparedMemory;}}).dispatch();
@@ -236,18 +232,15 @@ test('agent search keeps canonical semantic status and partial-retrieval notice'
   assert.equal(parsed.hits[0]?.item.id,'lexical');
 });
 
-test('agent recent retrieval reads current owner evidence without project selectors',async()=>{
-  const fresh={...hit('recent','recent',100).item,projectId:'other-project'};
-  const f=dispatchFixture({recent:[fresh],projectIds:['project','other-project'],inspect:async tools=>{
+test('agent recent retrieval reads current owner evidence from every conversation',async()=>{
+  const fresh={...hit('recent','recent',100).item,threadId:'another-thread'};
+  await dispatchFixture({recent:[fresh],inspect:async tools=>{
     assert.ok(tools.recent,'hosted agent needs recent evidence');
     assert.deepEqual(await tools.recent(),[fresh]);
-    f.revoke();
-    assert.deepEqual(await tools.recent(),[fresh]);
-  }});
-  await f.dispatch();
+  }}).dispatch();
 });
 
-test('hosted agent native Magpie retrieval returns original identity without synthetic Anywhere projects',async()=>{
+test('hosted agent native Magpie retrieval returns original identity without synthetic Anywhere evidence',async()=>{
   await dispatchFixture({native:true,inspect:async tools=>{
     assert.ok(tools.nativeSearch);assert.ok(tools.nativeRead);
     const found=await tools.nativeSearch('native original context');

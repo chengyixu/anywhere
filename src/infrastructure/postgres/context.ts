@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import type { ContextItem, ContextPage, Principal, SearchHit, SessionBinding } from '../../contracts/index.js';
+import { ContextItemSchema, type ContextItem, type ContextPage, type Principal, type SearchHit, type SessionBinding } from '../../contracts/index.js';
 import type { EmbeddingChunk, ProjectionInput } from '../../domain/ports.js';
 import { createHash } from 'node:crypto';
 import { EMBEDDING_INDEX_VERSION, EMBEDDING_MAX_CHUNKS } from '../embeddings/index-version.js';
@@ -9,7 +9,8 @@ import { hasCjk, substringPattern } from './lexical-query.js';
 
 const RANK_CANDIDATES = 2000;
 type ContextRow = { data: Omit<ContextItem,'sequence'>; sequence: string; score?: number };
-const item = (row: ContextRow): ContextItem => ({...row.data,sequence:Number(row.sequence)});
+/** Parsing at the boundary drops keys of earlier document shapes. */
+const item = (row: ContextRow): ContextItem => ContextItemSchema.parse({...row.data,sequence:Number(row.sequence)});
 
 export class ContextStore extends RegistryStore {
   async projectExchange(input: ProjectionInput): Promise<number> {
@@ -95,11 +96,12 @@ export class ContextStore extends RegistryStore {
     bounded(limit,50);
     return this.tx(async c => {
       if (hasCjk(query)) {
+        await c.query('SET LOCAL enable_seqscan = off');
         const result = await c.query<ContextRow>(`SELECT c.data,c.sequence,0::real AS score FROM context c JOIN resources t ON t.id=c.thread_id
           WHERE c.owner_id=$1 AND (t.data->>'enabled')::boolean AND c.text ILIKE $2 ORDER BY c.sequence DESC LIMIT $3`, [principal.ownerId,substringPattern(query),limit]);
         return result.rows.map(row=>({item:item(row),score:Number(row.score),methods:['lexical']}));
       }
-      const shape = await c.query<{empty:boolean}>(`SELECT numnode(websearch_to_tsquery('simple',$1))=0 AS empty`, [query]);
+      const shape = await c.query<{empty:boolean}>(`SELECT numnode(websearch_to_tsquery('simple',$1))=0 OR querytree(websearch_to_tsquery('simple',$1))='T' AS empty`, [query]);
       if (shape.rows[0]!.empty) return [];
       await c.query('SET LOCAL enable_seqscan = off');
       const result = await c.query<ContextRow>(`WITH q AS (SELECT websearch_to_tsquery('simple',$1) AS tsq),
@@ -120,21 +122,21 @@ export class ContextStore extends RegistryStore {
       // Keep exact scoring behind scope and metadata guards; materialize scalars, then fetch only the ranked parent payloads.
       const result = await c.query<ContextRow>(`WITH scored AS MATERIALIZED (
         SELECT c.id,c.sequence,CASE WHEN c.owner_id=$1
-          AND (t.data->>'enabled')::boolean AND e.model=$3 AND e.dimensions=$4 AND i.index_version=$7 AND i.source_fingerprint=c.fingerprint
-          THEN 1-(e.value <=> $5::vector) END AS score
+          AND (t.data->>'enabled')::boolean AND e.model=$2 AND e.dimensions=$3 AND i.index_version=$6 AND i.source_fingerprint=c.fingerprint
+          THEN 1-(e.value <=> $4::vector) END AS score
         FROM embedding_chunks e JOIN embedding_indexes i ON i.context_id=e.context_id AND i.model=e.model
         JOIN context c ON c.id=e.context_id JOIN resources t ON t.id=c.thread_id
-        WHERE c.owner_id=$1 AND e.model=$3 AND e.dimensions=$4 AND (t.data->>'enabled')::boolean
+        WHERE c.owner_id=$1 AND e.model=$2 AND e.dimensions=$3 AND (t.data->>'enabled')::boolean
         UNION ALL
         SELECT c.id,c.sequence,CASE WHEN c.owner_id=$1
-          AND (t.data->>'enabled')::boolean AND e.model=$3 AND e.dimensions=$4
-          THEN 1-(e.value <=> $5::vector) END AS score
+          AND (t.data->>'enabled')::boolean AND e.model=$2 AND e.dimensions=$3
+          THEN 1-(e.value <=> $4::vector) END AS score
         FROM embeddings e JOIN context c ON c.id=e.context_id JOIN resources t ON t.id=c.thread_id
-        WHERE c.owner_id=$1 AND e.model=$3 AND e.dimensions=$4 AND (t.data->>'enabled')::boolean
-          AND NOT EXISTS(SELECT 1 FROM embedding_indexes i WHERE i.context_id=c.id AND i.model=$3)
+        WHERE c.owner_id=$1 AND e.model=$2 AND e.dimensions=$3 AND (t.data->>'enabled')::boolean
+          AND NOT EXISTS(SELECT 1 FROM embedding_indexes i WHERE i.context_id=c.id AND i.model=$2)
       ), parents AS (SELECT id,sequence,max(score) AS score FROM scored WHERE score IS NOT NULL GROUP BY id,sequence),
-      ranked AS MATERIALIZED (SELECT id,sequence,score FROM parents ORDER BY score DESC,sequence DESC LIMIT $6)
-      SELECT c.data,r.sequence,r.score FROM ranked r JOIN context c ON c.id=r.id ORDER BY r.score DESC,r.sequence DESC`, [principal.ownerId,null,model,vector.length,JSON.stringify(vector),limit,EMBEDDING_INDEX_VERSION]);
+      ranked AS MATERIALIZED (SELECT id,sequence,score FROM parents ORDER BY score DESC,sequence DESC LIMIT $5)
+      SELECT c.data,r.sequence,r.score FROM ranked r JOIN context c ON c.id=r.id ORDER BY r.score DESC,r.sequence DESC`, [principal.ownerId,model,vector.length,JSON.stringify(vector),limit,EMBEDDING_INDEX_VERSION]);
       return result.rows.map(row=>({item:item(row),score:Number(row.score),methods:['semantic']}));
     });
   }

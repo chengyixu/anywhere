@@ -78,10 +78,9 @@ public extension Attachment {
     public private(set) var errors: [String: String] = [:]
     public private(set) var loading = Set<String>()
     private let api: AnywhereAPI
-    private let projectID: String
     private let threadID: String
-    public init(api: AnywhereAPI, projectID: String, threadID: String) {
-        self.api = api; self.projectID = projectID; self.threadID = threadID
+    public init(api: AnywhereAPI, threadID: String) {
+        self.api = api; self.threadID = threadID
     }
     public func load(id: String) async {
         guard metadata[id] == nil, !loading.contains(id) else { return }
@@ -103,7 +102,7 @@ public extension Attachment {
     }
     private func scopedMetadata(id: String) async throws -> Attachment {
         var attachment = try await api.attachment(id: id)
-        guard attachment.id == id, attachment.projectId == projectID, attachment.threadId == threadID else { throw APIClientError(status: 200, code: "INVALID_RESPONSE") }
+        guard attachment.id == id, attachment.threadId == threadID else { throw APIClientError(status: 200, code: "INVALID_RESPONSE") }
         attachment.text = nil
         return attachment
     }

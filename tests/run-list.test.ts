@@ -12,8 +12,8 @@ assert.ok(databaseUrl, 'ANYWHERE_TEST_DATABASE_URL is required; run-list tests n
 const parsed = new URL(databaseUrl);
 assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname), 'Run-list tests require isolated local PostgreSQL');
 assert.match(parsed.pathname, /test/, 'Run-list tests require a test database');
-const admin: Principal = { ownerId: 'owner-a', subjectId: 'admin-a', admin: true, projectIds: [] };
-const foreign: Principal = { ownerId: 'owner-b', subjectId: 'admin-b', admin: true, projectIds: [] };
+const admin: Principal = { ownerId: 'owner-a', subjectId: 'admin-a', admin: true };
+const foreign: Principal = { ownerId: 'owner-b', subjectId: 'admin-b', admin: true };
 const resource = (kind: ResourceInput['kind'], name: string, parentId?: string): ResourceInput => ({ kind, name, enabled: true, config: {}, capabilities: [], ...(parentId === undefined ? {} : { parentId }) });
 const headers = { authorization: 'Bearer run-list-admin' };
 
@@ -33,19 +33,18 @@ async function fixture(action: (store: PostgresStore, app: ReturnType<typeof cre
 }
 
 async function conversation(store: PostgresStore, principal = admin) {
-  const project = await store.createResource(principal, resource('project', 'Run recovery'));
-  const thread = await store.createResource(principal, resource('thread', 'Conversation', project.id));
-  return { project, thread };
+  const thread = await store.createResource(principal, resource('thread', 'Conversation'));
+  return { thread };
 }
 
 test('requestId filters in PostgreSQL before the ascending 500-run limit', () => fixture(async (store, app, service) => {
-  const { project, thread } = await conversation(store);
+  const { thread } = await conversation(store);
   const runs: Run[] = [];
   for (let index = 0; index < 500; index++) {
-    const { run } = await store.createRun(admin, { projectId: project.id, threadId: thread.id, requestId: `request-${index}`, input: `Message ${index}`, mode: 'discuss' });
+    const { run } = await store.createRun(admin, { threadId: thread.id, requestId: `request-${index}`, input: `Message ${index}`, mode: 'discuss' });
     runs.push(run);
   }
-  const accepted = await app.request('/api/runs', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ projectId: project.id, threadId: thread.id, requestId: 'request-500', input: 'Accepted after the first page' }) });
+  const accepted = await app.request('/api/runs', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ threadId: thread.id, requestId: 'request-500', input: 'Accepted after the first page' }) });
   assert.equal(accepted.status, 202);
   const lastRun = await accepted.json() as Run;
   const firstPage = runs;
@@ -60,19 +59,21 @@ test('requestId filters in PostgreSQL before the ascending 500-run limit', () =>
   assert.deepEqual(await store.listRuns(admin, thread.id), firstPage, 'Recovery must preserve the unfiltered page');
 }));
 
-test('HTTP request recovery preserves owner/project/thread scope and current revocation', () => fixture(async (store, app) => {
-  const { project, thread } = await conversation(store);
-  const otherThread = await store.createResource(admin, resource('thread', 'Other thread', project.id));
+test('HTTP request recovery preserves owner/thread/route scope and current revocation', () => fixture(async (store, app) => {
+  const { thread } = await conversation(store);
+  const otherThread = await store.createResource(admin, resource('thread', 'Other thread'));
   const privateScope = await conversation(store);
   const foreignScope = await conversation(store, foreign);
   const requestId = 'recovery?& request/请求';
-  const accepted = await app.request('/api/runs', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ projectId: project.id, threadId: thread.id, requestId, input: 'Accepted work' }) });
+  const accepted = await app.request('/api/runs', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ threadId: thread.id, requestId, input: 'Accepted work' }) });
   assert.equal(accepted.status, 202);
   const run = await accepted.json() as Run;
-  const privateRun = (await store.createRun(admin, { projectId: privateScope.project.id, threadId: privateScope.thread.id, requestId: 'private-request', input: 'Private work', mode: 'discuss' })).run;
-  const foreignRun = (await store.createRun(foreign, { projectId: foreignScope.project.id, threadId: foreignScope.thread.id, requestId, input: 'Foreign same request', mode: 'discuss' })).run;
+  const privateRun = (await store.createRun(admin, { threadId: privateScope.thread.id, requestId: 'private-request', input: 'Private work', mode: 'discuss' })).run;
+  const foreignRun = (await store.createRun(foreign, { threadId: foreignScope.thread.id, requestId, input: 'Foreign same request', mode: 'discuss' })).run;
   await store.issueToken(foreign, hashToken('run-list-foreign'), 'Foreign owner');
-  const scoped: Principal = { ownerId: admin.ownerId, subjectId: 'phone', admin: false, projectIds: [project.id] };
+  const connection = await store.createResource(admin, { ...resource('social', 'Bot'), config: { platform: 'telegram', credentialRef: 'BOT' } });
+  const route = await store.bindSocial(admin, { connectionId: connection.id, senderId: 'phone', chatId: 'phone-chat', threadId: thread.id });
+  const scoped: Principal = { ownerId: admin.ownerId, subjectId: route.id, admin: false };
   const scopedId = await store.issueScopedToken(admin, scoped, hashToken('run-list-phone'), 'Phone');
   const phoneHeaders = { authorization: 'Bearer run-list-phone' };
   const recover = async (threadId: string | undefined, key: string, auth = phoneHeaders) => {
@@ -93,9 +94,6 @@ test('HTTP request recovery preserves owner/project/thread scope and current rev
   const disabledThread = await store.updateResource(admin, thread.id, { enabled: false }, thread.revision);
   assert.deepEqual(await recover(thread.id, requestId), []);
   await store.updateResource(admin, thread.id, { enabled: true }, disabledThread.revision);
-  const disabledProject = await store.updateResource(admin, project.id, { enabled: false }, project.revision);
-  assert.deepEqual(await recover(undefined, requestId), []);
-  await store.updateResource(admin, project.id, { enabled: true }, disabledProject.revision);
   assert.deepEqual(await recover(thread.id, requestId), [run]);
   await store.revokeToken(admin, scopedId);
   const revoked = await app.request(`/api/runs?${new URLSearchParams({ threadId: thread.id, requestId })}`, { headers: phoneHeaders });
@@ -104,8 +102,8 @@ test('HTTP request recovery preserves owner/project/thread scope and current rev
 }));
 
 test('HTTP run-list validates optional IDs and rejects empty filters before listing', () => fixture(async (store, app) => {
-  const { project, thread } = await conversation(store);
-  const run = (await store.createRun(admin, { projectId: project.id, threadId: thread.id, requestId: 'valid', input: 'Work', mode: 'discuss' })).run;
+  const { thread } = await conversation(store);
+  const run = (await store.createRun(admin, { threadId: thread.id, requestId: 'valid', input: 'Work', mode: 'discuss' })).run;
   for (const query of ['', `threadId=${thread.id}`]) {
     const response = await app.request(`/api/runs${query ? `?${query}` : ''}`, { headers });
     assert.equal(response.status, 200);

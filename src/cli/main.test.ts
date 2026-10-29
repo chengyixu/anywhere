@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 const stamp = '2026-10-14T00:00:00.000Z';
 const resource = { id: 'source', ownerId: 'owner', kind: 'source', name: 'Mac', enabled: true, config: {}, capabilities: [], revision: 1, createdAt: stamp, updatedAt: stamp };
-const binding = { id: 'binding', ownerId: 'owner', sourceId: 'source', projectId: 'project', threadId: 'thread', agent: 'pi', nativeSessionId: 'native', gatewaySessionId: 'gateway', createdAt: stamp };
-const run = { id: 'run', ownerId: 'owner', projectId: 'project', threadId: 'thread', requestId: 'request', input: 'hello', output: '', mode: 'discuss', state: 'queued', createdAt: stamp, updatedAt: stamp };
+const binding = { id: 'binding', ownerId: 'owner', sourceId: 'source', threadId: 'thread', agent: 'pi', nativeSessionId: 'native', gatewaySessionId: 'gateway', createdAt: stamp };
+const run = { id: 'run', ownerId: 'owner', threadId: 'thread', requestId: 'request', input: 'hello', output: '', mode: 'discuss', state: 'queued', createdAt: stamp, updatedAt: stamp };
 const health = { status: 'ok', version: '0.1.0', database: 'ready', agent: 'unconfigured', archive: 'unconfigured', embeddings: 'unconfigured' };
 async function serverTest(action: (baseUrl: string, requests: Array<{ method: string; path: string; body: unknown }>) => Promise<void>) {
   const requests: Array<{ method: string; path: string; body: unknown }> = [];
@@ -17,11 +17,11 @@ async function serverTest(action: (baseUrl: string, requests: Array<{ method: st
     assert.equal(req.headers.authorization, 'Bearer cli-private-token');
     requests.push({ method: req.method!, path: req.url!, body });
     const path = req.url!.split('?')[0];
-    const value = path === '/api/health' ? health : path === '/api/me' ? { ownerId: 'owner', subjectId: 'source', admin: true, projectIds: ['project'] }
+    const value = path === '/api/health' ? health : path === '/api/me' ? { ownerId: 'owner', subjectId: 'source', admin: true }
       : path === '/api/resources' && req.method === 'GET' ? [resource]
       : req.method === 'DELETE' ? { ok: true }
       : path?.startsWith('/api/resources') || path === '/api/socials/bindings' ? resource
-      : path === '/api/bindings' ? req.method === 'GET' ? [binding] : binding
+      : path === '/api/bindings' ? [binding]
       : path === '/api/context/search' ? { hits: [], semantic: 'unavailable', notice: 'not configured' }
       : path === '/api/context/catchup' ? { items: [], cursor: 0, hasMore: false }
       : path === '/api/context/ack' ? { cursor: body.through }
@@ -38,7 +38,7 @@ async function serverTest(action: (baseUrl: string, requests: Array<{ method: st
   finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 }
 
-test('CLI dispatches resource CRUD, native enrollment/binding, context, runs, archive, tokens and socials', async () => {
+test('CLI dispatches resource CRUD, native enrollment, binding listing, context, runs, archive, tokens and socials', async () => {
   const modulePath = './main.js'; const module = await import(modulePath).catch(() => undefined);
   assert.equal(typeof module?.runCli, 'function', 'real command dispatcher exists');
   await serverTest(async (baseUrl, requests) => {
@@ -50,36 +50,35 @@ test('CLI dispatches resource CRUD, native enrollment/binding, context, runs, ar
     };
     await invoke(['resources', 'list', '--kind', 'source']);
     await invoke(['resources', 'get', 'source']);
-    await invoke(['resources', 'create', '--data', '{"kind":"project","name":"Project"}']);
+    await invoke(['resources', 'create', '--data', '{"kind":"thread","name":"Thread"}']);
     await invoke(['resources', 'update', 'source', '--revision', '1', '--data', '{"name":"Renamed"}']);
     await invoke(['resources', 'delete', 'source']);
     await invoke(['enroll', '--name', 'Mac', '--parent', 'device', '--data', '{"config":{"runtime":"herdr","targets":[{"id":"work","nativeTargetId":"native"}]}}']);
-    await invoke(['bind', '--source', 'source', '--project', 'project', '--thread', 'thread', '--agent', 'pi', '--native-session', 'native']);
     await invoke(['bindings', 'list']);
-    const found = await invoke(['context', 'search', 'hello world', '--project', 'project']);
+    const found = await invoke(['context', 'search', 'hello world']);
     assert.deepEqual(found, { hits: [], semantic: 'unavailable', notice: 'not configured' });
     await invoke(['context', 'fetch', 'id/space', '--neighbors', '0']);
-    await invoke(['context', 'catchup', '--project', 'project', '--consumer', 'native']);
-    await invoke(['context', 'ack', '--project', 'project', '--consumer', 'native', '--through', '0']);
-    const status = await invoke(['context', 'status', '--project', 'project', '--consumer', 'native']);
-    assert.deepEqual(status, { projectId: 'project', consumer: 'native', cursor: 0, hasMore: false, pending: false });
-    await invoke(['runs', 'submit', '--project', 'project', '--thread', 'thread', '--input', 'hello', '--request-id', 'request']);
+    await invoke(['context', 'catchup', '--consumer', 'native']);
+    await invoke(['context', 'ack', '--consumer', 'native', '--through', '0']);
+    const status = await invoke(['context', 'status', '--consumer', 'native']);
+    assert.deepEqual(status, { consumer: 'native', cursor: 0, hasMore: false, pending: false });
+    await invoke(['runs', 'submit', '--thread', 'thread', '--input', 'hello', '--request-id', 'request']);
     await invoke(['runs', 'get', 'run']); await invoke(['runs', 'list', '--thread', 'thread']); await invoke(['runs', 'cancel', 'run']);
     await invoke(['archive', 'sync']);
-    await invoke(['token', 'create', '--subject', 'source', '--project', 'project', '--label', 'Native source']);
+    await invoke(['token', 'create', '--subject', 'source', '--label', 'Native source']);
     await invoke(['token', 'revoke', 'token-id']);
-    await invoke(['socials', 'bind', '--connection', 'telegram', '--sender', 'user', '--chat', 'chat', '--project', 'project', '--thread', 'thread']);
+    await invoke(['socials', 'bind', '--connection', 'telegram', '--sender', 'user', '--chat', 'chat', '--thread', 'thread']);
     await invoke(['status']);
     assert.deepEqual(requests.map(r => [r.method, r.path]), [
       ['GET', '/api/resources?kind=source'], ['GET', '/api/resources'], ['POST', '/api/resources'], ['PATCH', '/api/resources/source'], ['DELETE', '/api/resources/source'],
-      ['POST', '/api/resources'], ['POST', '/api/bindings'], ['GET', '/api/bindings'], ['POST', '/api/context/search'], ['GET', '/api/context/id%2Fspace?neighbors=0'],
-      ['GET', '/api/context/catchup?projectId=project&consumer=native&limit=30'], ['POST', '/api/context/ack'], ['GET', '/api/context/catchup?projectId=project&consumer=native&limit=1'],
+      ['POST', '/api/resources'], ['GET', '/api/bindings'], ['POST', '/api/context/search'], ['GET', '/api/context/id%2Fspace?neighbors=0'],
+      ['GET', '/api/context/catchup?consumer=native&limit=30'], ['POST', '/api/context/ack'], ['GET', '/api/context/catchup?consumer=native&limit=1'],
       ['POST', '/api/runs'], ['GET', '/api/runs/run'], ['GET', '/api/runs?threadId=thread'], ['POST', '/api/runs/run/cancel'], ['POST', '/api/archive/sync'],
       ['POST', '/api/tokens'], ['DELETE', '/api/tokens/token-id'], ['POST', '/api/socials/bindings'], ['GET', '/api/health'], ['GET', '/api/me'],
     ]);
     assert.deepEqual(requests[3]?.body, { patch: { name: 'Renamed' }, revision: 1 });
     assert.deepEqual(requests[5]?.body, { kind: 'source', name: 'Mac', parentId: 'device', config: { runtime: 'herdr', targets: [{ id: 'work', nativeTargetId: 'native' }] }, enabled: true, capabilities: [] });
-    assert.deepEqual(requests[18]?.body, { subjectId: 'source', projectIds: ['project'], label: 'Native source' });
+    assert.deepEqual(requests[17]?.body, { subjectId: 'source', label: 'Native source' });
     assert.equal(errors.length, 0);
   });
 });
@@ -88,7 +87,7 @@ test('CLI social binding supports remote Pi Work and optional native selection',
   const { runCli } = await import('./main.js');
   await serverTest(async (baseUrl, requests) => {
     const options = { env: { ANYWHERE_URL: baseUrl, ANYWHERE_TOKEN: 'cli-private-token' }, stdout: (_text:string) => {}, stderr: (_text:string) => {} };
-    const base = ['socials','bind','--connection','wechat','--sender','sender','--chat','chat','--project','project','--thread','thread'];
+    const base = ['socials','bind','--connection','wechat','--sender','sender','--chat','chat','--thread','thread'];
     assert.equal(await runCli([...base,'--mode','work'], options), 0);
     assert.deepEqual((requests[0]?.body as {execution:unknown}).execution, {mode:'work'});
     assert.equal(await runCli([...base,'--mode','work','--target','native'], options), 0);
@@ -102,7 +101,7 @@ test('CLI rejects invalid inputs before network and prints safe JSON errors', as
   await serverTest(async (baseUrl, requests) => {
     const stdout: string[] = []; const stderr: string[] = [];
     const options = { env: { ANYWHERE_URL: baseUrl, ANYWHERE_TOKEN: 'cli-private-token' }, stdout: (text: string) => stdout.push(text), stderr: (text: string) => stderr.push(text) };
-    for (const args of [ ['resources', 'create', '--data', 'private-secret malformed'], ['resources', 'update', 'source', '--revision', '0', '--data', '{}'], ['context', 'ack', '--project', 'project', '--consumer', 'native', '--through', '-1'], ['runs', 'submit', '--project', 'project', '--thread', 'thread', '--input', 'hello', '--mode', 'attach'], ['token', 'create', '--subject', 'source', '--project', 'project', '--label', 'Native', '--unknown', 'private-secret'] ]) {
+    for (const args of [ ['resources', 'create', '--data', 'private-secret malformed'], ['resources', 'update', 'source', '--revision', '0', '--data', '{}'], ['context', 'ack', '--consumer', 'native', '--through', '-1'], ['runs', 'submit', '--thread', 'thread', '--input', 'hello', '--mode', 'attach'], ['token', 'create', '--subject', 'source', '--label', 'Native', '--unknown', 'private-secret'], ['context', 'search', 'x', '--project', 'private-secret'], ['bind', '--source', 'source'] ]) {
       assert.equal(await module.runCli(args, options), 1);
     }
     assert.equal(requests.length, 0); assert.equal(stdout.length, 0);

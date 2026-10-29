@@ -26,9 +26,9 @@ struct ConnectedView: View {
     }
     var body: some View {
         TabView {
-            ProjectsView(session: session, registry: registry)
-                .tabItem { Label("Projects", systemImage: "square.stack.3d.up") }
-            SearchView(api: registry.api, registry: registry)
+            ThreadsView(session: session, registry: registry)
+                .tabItem { Label("Conversations", systemImage: "bubble.left.and.bubble.right") }
+            SearchView(api: registry.api)
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
             RegistryView(registry: registry, principal: session.principal)
                 .tabItem { Label("Registry", systemImage: "server.rack") }
@@ -49,7 +49,7 @@ struct ConnectionView: View {
                 Section {
                     Label("Anywhere", systemImage: "point.3.connected.trianglepath.dotted")
                         .font(.largeTitle.bold()).padding(.vertical, 12)
-                    Text("Your projects and conversations, across devices.")
+                    Text("Your conversations and memory, across devices.")
                         .foregroundStyle(.secondary)
                 }
                 Section("Core connection") {
@@ -115,7 +115,7 @@ struct SettingsView: View {
                 Section("Core connection") {
                     LabeledContent("Origin", value: session.origin)
                     LabeledContent("Subject", value: session.principal?.subjectId ?? "")
-                    LabeledContent("Access", value: session.principal?.admin == true ? "Administrator" : "Scoped projects")
+                    LabeledContent("Access", value: session.principal?.admin == true ? "Administrator" : "Scoped")
                     Text("Credentials and unsent drafts use the device Keychain. Model and provider settings remain managed by Magpie.")
                         .font(.footnote).foregroundStyle(.secondary)
                     Button("Change connection") { showChange = true }

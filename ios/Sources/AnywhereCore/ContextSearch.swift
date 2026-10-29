@@ -23,7 +23,7 @@ public extension ContextItem {
         isSearching = false
         error = nil
     }
-    public func search(text: String, projectID: String?, mode: String) async {
+    public func search(text: String, mode: String) async {
         let generation = UUID()
         queryGeneration = generation
         result = nil
@@ -31,7 +31,7 @@ public extension ContextItem {
         isSearching = true
         error = nil
         do {
-            let value = try await api.search(SearchQuery(query: text, projectId: projectID, limit: 12, mode: mode))
+            let value = try await api.search(SearchQuery(query: text, limit: 12, mode: mode))
             guard generation == queryGeneration else { return }
             result = value
         } catch { if generation == queryGeneration { self.error = error.localizedDescription } }

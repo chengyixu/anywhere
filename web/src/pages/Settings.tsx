@@ -20,7 +20,6 @@ type Changes = {
   onRemoved: (id: string) => void;
 };
 const resourceTabs: Record<string, ResourceKind> = {
-  Projects: 'project',
   Threads: 'thread',
   Devices: 'device',
   Sources: 'source',
@@ -29,43 +28,36 @@ const resourceTabs: Record<string, ResourceKind> = {
   Deployments: 'deployment',
 };
 const resourceHelp: Record<ResourceKind, string> = {
-  project: 'Shared knowledge and access boundaries for your work.',
-  thread: 'Conversations grouped under a project.',
+  thread: 'Conversations. Memory is shared across every thread.',
   device:
     'Registered machines and devices. Registration does not establish live connectivity.',
   source:
     'Native products and adapters. Register only capabilities the connector implements.',
   workspace:
-    'Project working copies connected to a source and an explicit native target.',
+    'Working copies connected to a source and an explicit native target.',
   social:
     'Telegram and WeChat connection configuration and approved conversation routes.',
   deployment:
     'Deployment metadata. These records do not change or migrate the active core.',
 };
-function socialWorkTargets(resources: Resource[], projectId: string): Resource[] {
+function socialWorkTargets(resources: Resource[]): Resource[] {
   const byId = new Map(resources.map(value => [value.id, value]));
-  const project = byId.get(projectId);
   function available(resource: Resource): boolean {
     const seen = new Set<string>();
     let current: Resource | undefined = resource;
     while (current) {
-      if (seen.has(current.id) || !current.enabled || current.config.removed === true || current.ownerId !== project?.ownerId) return false;
+      if (seen.has(current.id) || !current.enabled || current.config.removed === true || current.ownerId !== resource.ownerId) return false;
       seen.add(current.id);
       if (current.parentId && !byId.has(current.parentId)) return false;
       current = current.parentId ? byId.get(current.parentId) : undefined;
     }
     return true;
   }
-  if (project?.kind !== 'project' || !available(project)) return [];
   return resources.filter(target => {
     if (!['source', 'workspace'].includes(target.kind) || !available(target) || typeof target.config.nativeTargetId !== 'string' || !target.config.nativeTargetId.trim() || target.config.nativeTargetId.length > 256) return false;
-    if (target.kind === 'workspace' ? target.parentId !== projectId : target.config.projectId !== projectId) return false;
     if (target.kind === 'workspace' && target.capabilities.length > 0 && !target.capabilities.includes('runtime.prompt')) return false;
     const source = target.kind === 'source' ? target : byId.get(String(target.config.sourceId));
-    if (source?.kind !== 'source' || !available(source) || !source.capabilities.includes('runtime.prompt')) return false;
-    if (typeof source.config.projectId === 'string' && source.config.projectId !== projectId) return false;
-    const parent = source.parentId ? byId.get(source.parentId) : undefined;
-    return parent?.kind !== 'project' || parent.id === projectId;
+    return source?.kind === 'source' && available(source) && source.capabilities.includes('runtime.prompt');
   });
 }
 function SocialExecutionFields({ execution, targets, disabled, onChange }: {
@@ -103,7 +95,6 @@ export function ResourceEditor({
   kind,
   resource,
   resources,
-  parentId,
   onSaved,
   onCancel,
 }: {
@@ -111,13 +102,12 @@ export function ResourceEditor({
   kind: ResourceKind;
   resource?: Resource;
   resources: Resource[];
-  parentId?: string;
   onSaved: (value: Resource) => void;
   onCancel: () => void;
 }) {
   const [name, setName] = useState(resource?.name ?? '');
   const [enabled, setEnabled] = useState(resource?.enabled ?? true);
-  const [parent, setParent] = useState(resource?.parentId ?? parentId ?? '');
+  const [parent, setParent] = useState(resource?.parentId ?? '');
   const [config, setConfig] = useState(
     JSON.stringify(resource?.config ?? {}, null, 2),
   );
@@ -126,7 +116,7 @@ export function ResourceEditor({
   );
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const simple = kind === 'project' || kind === 'thread';
+  const simple = kind === 'thread';
   let editableConfig: Record<string, unknown> | null = null;
   try {
     const value: unknown = JSON.parse(config);
@@ -144,18 +134,18 @@ export function ResourceEditor({
     }
   }
   const socialBinding = kind === 'social' && resource?.config.connectionId !== undefined;
-  const workTargets = socialWorkTargets(resources, parent);
+  const workTargets = socialWorkTargets(resources);
   const execution = SocialExecutionSchema.safeParse(editableConfig?.execution ?? {});
   const executionUnavailable = socialBinding && (!execution.success || (execution.data.mode === 'work' && execution.data.targetId !== undefined && !workTargets.some(target => target.id === execution.data.targetId)));
   const parents = resources.filter(
     (value) =>
       value.enabled &&
       value.id !== resource?.id &&
-      (kind === 'thread' || kind === 'social'
-        ? value.kind === 'project'
+      (kind === 'social'
+        ? value.kind === 'social'
         : kind === 'source'
-          ? ['project', 'device'].includes(value.kind)
-          : ['project', 'device', 'source'].includes(value.kind)),
+          ? value.kind === 'device'
+          : ['device', 'source'].includes(value.kind)),
   );
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -183,7 +173,7 @@ export function ResourceEditor({
           .map((value) => value.trim())
           .filter(Boolean),
       });
-      if (executionUnavailable) throw new Error('Choose Hosted Pi or an available native agent for this project.');
+      if (executionUnavailable) throw new Error('Choose Hosted Pi or an available native agent for this conversation.');
       if (
         resource?.config.connectionId === undefined &&
         kind === 'social' &&
@@ -213,13 +203,7 @@ export function ResourceEditor({
   return (
     <form className="editor-form" onSubmit={submit}>
       <Field
-        label={
-          simple
-            ? kind === 'project'
-              ? 'Project name'
-              : 'Thread name'
-            : 'Name'
-        }
+        label={simple ? 'Thread name' : 'Name'}
       >
         <input
           required
@@ -229,7 +213,7 @@ export function ResourceEditor({
           onChange={(event) => setName(event.target.value)}
         />
       </Field>
-      {['thread', 'source', 'workspace', 'social'].includes(kind) && (
+      {['source', 'workspace', 'social'].includes(kind) && (
         <Field
           label="Parent resource"
           help={
@@ -240,11 +224,10 @@ export function ResourceEditor({
         >
           <select
             value={parent}
-            required={kind === 'thread'}
             onChange={(event) => setParent(event.target.value)}
           >
             <option value="" disabled={!!resource?.parentId}>
-              {kind === 'thread' ? 'Choose a project' : 'No parent'}
+              No parent
             </option>
             {parents.map((value) => (
               <option value={value.id} key={value.id}>
@@ -277,32 +260,7 @@ export function ResourceEditor({
           {(kind === 'source' || kind === 'workspace') && (
             <div className="route-fields">
               <h3>Native runtime route</h3>
-              {kind === 'source' ? (
-                <Field label="Runtime project">
-                  <select
-                    value={
-                      typeof editableConfig?.projectId === 'string'
-                        ? editableConfig.projectId
-                        : ''
-                    }
-                    disabled={!editableConfig}
-                    onChange={(event) =>
-                      updateConfig('projectId', event.target.value)
-                    }
-                  >
-                    <option value="">No runtime project</option>
-                    {resources
-                      .filter(
-                        (value) => value.kind === 'project' && value.enabled,
-                      )
-                      .map((value) => (
-                        <option key={value.id} value={value.id}>
-                          {value.name}
-                        </option>
-                      ))}
-                  </select>
-                </Field>
-              ) : (
+              {kind === 'workspace' && (
                 <Field label="Runtime source">
                   <select
                     value={
@@ -361,9 +319,9 @@ export function ResourceEditor({
             label="Configuration JSON"
             help={
               kind === 'source'
-                ? 'Runtime source routes use projectId and nativeTargetId. Credentials must use protected references ending in Ref.'
+                ? 'Runtime source routes use nativeTargetId. Credentials must use protected references ending in Ref.'
                 : kind === 'workspace'
-                  ? 'Runtime workspaces use sourceId and nativeTargetId, with the project as parent.'
+                  ? 'Runtime workspaces use sourceId and nativeTargetId.'
                   : kind === 'social'
                     ? 'Connections use platform (telegram or wechat) and credentialRef. Never paste the credential value.'
                     : 'Integration-specific settings. Store protected credential references, never secret values.'
@@ -401,7 +359,6 @@ function ResourceList({
   kind,
   principal,
   resources,
-  projectId,
   onSaved,
   onRemoved,
 }: {
@@ -409,7 +366,6 @@ function ResourceList({
   kind: ResourceKind;
   principal: Principal;
   resources: Resource[];
-  projectId: string;
 } & Changes) {
   const [edit, setEdit] = useState<Resource | 'new' | null>(null);
   const [remove, setRemove] = useState<Resource | null>(null);
@@ -564,9 +520,6 @@ function ResourceList({
             kind={kind}
             resource={edit === 'new' ? undefined : edit}
             resources={resources}
-            parentId={
-              kind === 'thread' || kind === 'workspace' ? projectId : undefined
-            }
             onSaved={(value) => {
               onSaved(value);
               setEdit(null);
@@ -606,23 +559,16 @@ function ResourceList({
     </>
   );
 }
-function Bindings({
+function Sessions({
   api,
   resources,
-  projectId,
-  threadId,
   principal,
 }: {
   api: AnywhereApi;
   resources: Resource[];
-  projectId: string;
-  threadId: string;
   principal: Principal;
 }) {
   const [bindings, setBindings] = useState<SessionBinding[]>([]);
-  const [sourceId, setSourceId] = useState('');
-  const [nativeId, setNativeId] = useState('');
-  const [agent, setAgent] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -641,35 +587,6 @@ function Bindings({
   useEffect(() => {
     void load();
   }, [api]);
-  const sources = resources.filter(
-    (value) =>
-      value.kind === 'source' &&
-      value.enabled &&
-      (principal.admin || value.id === principal.subjectId),
-  );
-  async function bind(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      const value = await api.createBinding({
-        sourceId,
-        nativeSessionId: nativeId.trim(),
-        agent: agent.trim(),
-        projectId,
-        threadId,
-      });
-      setBindings((previous) => [
-        ...previous.filter((item) => item.id !== value.id),
-        value,
-      ]);
-      setNativeId('');
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
   async function syncArchive() {
     setBusy(true);
     setError('');
@@ -682,14 +599,16 @@ function Bindings({
       setBusy(false);
     }
   }
+  const name = (id: string) =>
+    resources.find((item) => item.id === id)?.name ?? id;
   return (
     <>
       <div className="section-heading">
         <div>
-          <h2>Session bindings</h2>
+          <h2>Ingested sessions</h2>
           <p>
-            Connect a native session to the selected project and thread without
-            changing its owner.
+            Magpie gateway sessions the core has ingested. Each one is a thread
+            in your owner-wide memory.
           </p>
         </div>
         <button
@@ -697,70 +616,14 @@ function Bindings({
           onClick={() => void load()}
           disabled={loading || busy}
         >
-          Refresh bindings
+          Refresh sessions
         </button>
       </div>
       {error && <Notice error>{error}</Notice>}
-      <form className="surface settings-form" onSubmit={bind}>
-        <div className="form-grid">
-          <Field label="Binding source">
-            <select
-              required
-              value={sourceId}
-              onChange={(event) => setSourceId(event.target.value)}
-            >
-              <option value="">Choose a source</option>
-              {sources.map((value) => (
-                <option key={value.id} value={value.id}>
-                  {value.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Agent">
-            <input
-              required
-              maxLength={80}
-              value={agent}
-              onChange={(event) => setAgent(event.target.value)}
-              placeholder="pi"
-            />
-          </Field>
-          <Field label="Native session ID">
-            <input
-              required
-              maxLength={256}
-              value={nativeId}
-              onChange={(event) => setNativeId(event.target.value)}
-            />
-          </Field>
-        </div>
-        <p className="subtle">
-          Destination:{' '}
-          {resources.find((value) => value.id === projectId)?.name ??
-            'Select a project'}{' '}
-          /{' '}
-          {resources.find((value) => value.id === threadId)?.name ??
-            'Select a thread'}
-        </p>
-        <button
-          className="primary"
-          disabled={
-            busy ||
-            !projectId ||
-            !threadId ||
-            !sourceId ||
-            !agent.trim() ||
-            !nativeId.trim()
-          }
-        >
-          Bind session
-        </button>
-      </form>
       {loading ? (
-        <p role="status">Loading bindings…</p>
+        <p role="status">Loading sessions…</p>
       ) : bindings.length === 0 ? (
-        <p className="subtle">No native sessions are bound yet.</p>
+        <p className="subtle">No sessions have been ingested yet.</p>
       ) : (
         <div className="binding-list">
           {bindings.map((value) => (
@@ -769,19 +632,12 @@ function Bindings({
                 {value.agent} / {value.nativeSessionId}
               </strong>
               <p>
-                {resources.find((item) => item.id === value.projectId)?.name ??
-                  value.projectId}{' '}
-                /{' '}
-                {resources.find((item) => item.id === value.threadId)?.name ??
-                  value.threadId}
+                {name(value.threadId)}
+                {value.sourceId ? ` · ${name(value.sourceId)}` : ''}
               </p>
               <Field label="Gateway session ID">
                 <input readOnly value={value.gatewaySessionId} />
               </Field>
-              <code>{value.gatewaySessionId}</code>
-              <p className="subtle">
-                Send this opaque ID through the X-Magpie-Session header.
-              </p>
             </article>
           ))}
         </div>
@@ -825,14 +681,12 @@ function SocialRouting({
   api,
   principal,
   resources,
-  projectId,
   threadId,
   onSaved,
 }: {
   api: AnywhereApi;
   principal: Principal;
   resources: Resource[];
-  projectId: string;
   threadId: string;
   onSaved: (value: Resource) => void;
 }) {
@@ -842,7 +696,7 @@ function SocialRouting({
   const [topicId, setTopicId] = useState('');
   const [topicKind, setTopicKind] = useState('');
   const [execution, setExecution] = useState<Partial<SocialExecution>>(() => SocialExecutionSchema.parse({}));
-  const workTargets = socialWorkTargets(resources, projectId);
+  const workTargets = socialWorkTargets(resources);
   const parsedExecution = SocialExecutionSchema.safeParse(execution);
   const executionUnavailable = !parsedExecution.success || (parsedExecution.data.mode === 'work' && parsedExecution.data.targetId !== undefined && !workTargets.some(target => target.id === parsedExecution.data.targetId));
   const [busy, setBusy] = useState(false);
@@ -860,19 +714,18 @@ function SocialRouting({
     setNotice('');
     setBusy(true);
     try {
-      if (executionUnavailable) throw new Error('Choose Hosted Pi or an available native agent for this project.');
+      if (executionUnavailable) throw new Error('Choose Hosted Pi or an available native agent for this conversation.');
       const value = await api.bindSocial({
         connectionId,
         senderId: senderId.trim(),
         chatId: chatId.trim(),
         ...(topicId.trim() ? { topicId: topicId.trim() } : {}),
         ...(topicKind.trim() ? { topicKind: topicKind.trim() } : {}),
-        projectId,
         threadId,
         execution: SocialExecutionSchema.parse(execution),
       });
       onSaved(value);
-      setNotice('Conversation bound to the selected project and thread.');
+      setNotice('Conversation bound to the selected thread.');
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -884,7 +737,7 @@ function SocialRouting({
     <section className="surface settings-form">
       <h3>Bind a social conversation</h3>
       <p>
-        Approve a sender and conversation before messages can reach project
+        Approve a sender and conversation before messages can reach shared
         context or hosted Pi. Transport enablement and credentials are
         configured on the server.
       </p>
@@ -936,9 +789,6 @@ function SocialRouting({
         </div>
         <p className="subtle">
           Destination:{' '}
-          {resources.find((value) => value.id === projectId)?.name ??
-            'Select a project'}{' '}
-          /{' '}
           {resources.find((value) => value.id === threadId)?.name ??
             'Select a thread'}
         </p>
@@ -949,7 +799,6 @@ function SocialRouting({
           className="primary"
           disabled={
             busy ||
-            !projectId ||
             !threadId ||
             !connectionId ||
             !senderId.trim() ||
@@ -966,19 +815,12 @@ function SocialRouting({
 function Access({
   api,
   principal,
-  resources,
-  projectId,
 }: {
   api: AnywhereApi;
   principal: Principal;
-  resources: Resource[];
-  projectId: string;
 }) {
   const [label, setLabel] = useState('');
   const [subjectId, setSubjectId] = useState('');
-  const [projects, setProjects] = useState<string[]>(
-    projectId ? [projectId] : [],
-  );
   const [issued, setIssued] = useState<TokenResponse | null>(null);
   const [revokeId, setRevokeId] = useState('');
   const [busy, setBusy] = useState(false);
@@ -991,11 +833,7 @@ function Access({
     setNotice('');
     setIssued(null);
     try {
-      const value = await api.issueToken({
-        label,
-        subjectId,
-        projectIds: projects,
-      });
+      const value = await api.issueToken({ label, subjectId });
       setIssued(value);
       setRevokeId(value.id);
     } catch (cause) {
@@ -1023,7 +861,7 @@ function Access({
   if (!principal.admin)
     return (
       <Notice>
-        Issuing and revoking scoped tokens requires administrator access.
+        Issuing and revoking tokens requires administrator access.
       </Notice>
     );
   return (
@@ -1032,7 +870,7 @@ function Access({
         <div>
           <h2>Access tokens</h2>
           <p>
-            Issue a scoped Anywhere token for a device, source, or client. It
+            Issue an Anywhere token for a device, source, or client. It
             never grants administrator access.
           </p>
         </div>
@@ -1061,28 +899,6 @@ function Access({
             />
           </Field>
         </div>
-        <fieldset>
-          <legend>Allowed projects</legend>
-          {resources
-            .filter((value) => value.kind === 'project' && value.enabled)
-            .map((value) => (
-              <label className="checkbox-field" key={value.id}>
-                <input
-                  type="checkbox"
-                  checked={projects.includes(value.id)}
-                  onChange={(event) =>
-                    setProjects((previous) =>
-                      event.target.checked
-                        ? [...previous, value.id]
-                        : previous.filter((id) => id !== value.id),
-                    )
-                  }
-                />
-                {value.name}
-              </label>
-            ))}
-          <small>Select only the projects this client needs.</small>
-        </fieldset>
         <button
           className="primary"
           disabled={busy || !label.trim() || !subjectId.trim()}
@@ -1133,7 +949,6 @@ export function Settings({
   api,
   principal,
   resources,
-  projectId,
   threadId,
   health,
   healthError,
@@ -1143,7 +958,6 @@ export function Settings({
   api: AnywhereApi;
   principal: Principal;
   resources: Resource[];
-  projectId: string;
   threadId: string;
   health: Health | null;
   healthError: string;
@@ -1166,7 +980,7 @@ export function Settings({
   return (
     <div className="settings-layout">
       <nav className="settings-tabs" aria-label="Settings categories">
-        {['Core', ...Object.keys(resourceTabs), 'Bindings', 'Access'].map(
+        {['Core', ...Object.keys(resourceTabs), 'Sessions', 'Access'].map(
           (value) => (
             <button
               key={value}
@@ -1213,9 +1027,7 @@ export function Settings({
                 <div>
                   <dt>Authorization</dt>
                   <dd>
-                    {principal.admin
-                      ? 'Administrator'
-                      : `${principal.projectIds.length} project grants`}
+                    {principal.admin ? 'Administrator' : 'Standard access'}
                   </dd>
                 </div>
               </dl>
@@ -1251,7 +1063,6 @@ export function Settings({
             kind={resourceTabs[tab]}
             principal={principal}
             resources={resources}
-            projectId={projectId}
             onSaved={onSaved}
             onRemoved={onRemoved}
           />
@@ -1261,27 +1072,15 @@ export function Settings({
             api={api}
             principal={principal}
             resources={resources}
-            projectId={projectId}
             threadId={threadId}
             onSaved={onSaved}
           />
         )}
-        {tab === 'Bindings' && (
-          <Bindings
-            api={api}
-            resources={resources}
-            projectId={projectId}
-            threadId={threadId}
-            principal={principal}
-          />
+        {tab === 'Sessions' && (
+          <Sessions api={api} resources={resources} principal={principal} />
         )}
         {tab === 'Access' && (
-          <Access
-            api={api}
-            principal={principal}
-            resources={resources}
-            projectId={projectId}
-          />
+          <Access api={api} principal={principal} />
         )}
       </section>
     </div>

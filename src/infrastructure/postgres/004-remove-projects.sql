@@ -36,11 +36,11 @@ CREATE INDEX ON __SCHEMA__.context(owner_id,sequence);
 CREATE INDEX ON __SCHEMA__.context(owner_id,thread_id,sequence);
 CREATE INDEX ON __SCHEMA__.attachments(owner_id,thread_id);
 
--- Stored documents.
+-- Stored documents. Context documents are not rewritten: updating every row of the evidence table would re-extract
+-- both full-text indexes for each row; the API boundary drops the retired key when it reads them.
 UPDATE __SCHEMA__.tokens SET principal=principal-'projectIds' WHERE principal ? 'projectIds';
 UPDATE __SCHEMA__.runs SET data=data-'projectId', principal=principal-'projectIds' WHERE data ? 'projectId' OR principal ? 'projectIds';
 UPDATE __SCHEMA__.attachments SET data=data-'projectId' WHERE data ? 'projectId';
 UPDATE __SCHEMA__.bindings SET data=data-'projectId' WHERE data ? 'projectId';
-UPDATE __SCHEMA__.context SET data=data-'projectId' WHERE data ? 'projectId';
 
 DELETE FROM __SCHEMA__.resources WHERE kind='project';

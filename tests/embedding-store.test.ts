@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { Pool } from 'pg';
 import { PostgresStore } from '../src/infrastructure/postgres/store.js';
 import { migrate } from '../src/infrastructure/postgres/migrations.js';
-import type { Principal, ResourceInput } from '../src/contracts/index.js';
+import type { ContextItem, Principal, ResourceInput } from '../src/contracts/index.js';
 import { AppError } from '../src/domain/ports.js';
 
 const databaseUrl = process.env.ANYWHERE_TEST_DATABASE_URL;
@@ -16,42 +16,50 @@ assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)); assert
 const pool = new Pool({ connectionString: databaseUrl });
 const schema = `embedding_test_${randomUUID().replaceAll('-', '')}`;
 const store = new PostgresStore(pool, { schema });
-const admin: Principal = { ownerId: 'embedding-owner', subjectId: 'admin', admin: true, projectIds: [] };
-const input = (kind: ResourceInput['kind'], name: string, parentId?: string): ResourceInput => ({ kind, name, enabled: true, config: {}, capabilities: [], ...(parentId ? { parentId } : {}) });
+const admin: Principal = { ownerId: 'embedding-owner', subjectId: 'admin', admin: true };
+const input = (kind: ResourceInput['kind'], name: string): ResourceInput => ({ kind, name, enabled: true, config: {}, capabilities: [] });
+const reader: Principal = { ...admin, subjectId: 'reader', admin: false };
 const code = (value: string) => (error: unknown) => error instanceof AppError && error.code === value;
 
 before(async () => { await migrate(pool, { schema }); });
 after(async () => { await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); await pool.end(); });
+async function ingest(owner: Principal, sessionId: string) {
+  await store.ingestSessions(owner, [{ agent: 'pi', id: sessionId, signature: 'v1' }]);
+  const binding = (await store.listBindings(owner)).find(candidate => candidate.gatewaySessionId === sessionId);
+  assert.ok(binding, 'Ingestion binds every listed session');
+  return binding;
+}
+async function threadItems(owner: Principal, threadId: string): Promise<ContextItem[]> {
+  const ids = (await pool.query<{ id: string }>(`SELECT id FROM "${schema}".context WHERE thread_id=$1 ORDER BY sequence`, [threadId])).rows.map(row => row.id);
+  return Promise.all(ids.map(async contextId => (await store.fetchContext(owner, contextId, 0))[0]!));
+}
 async function evidence(texts: string[], owner = admin) {
-  const project = await store.createResource(owner, input('project', randomUUID()));
-  const thread = await store.createResource(owner, input('thread', 'thread', project.id));
-  const source = await store.createResource(owner, input('source', 'source'));
-  const binding = await store.createBinding(owner, { sourceId: source.id, projectId: project.id, threadId: thread.id, agent: 'pi', nativeSessionId: randomUUID() });
+  const binding = await ingest(owner, randomUUID());
   await store.projectExchange({ binding, exchange: { archiveId: randomUUID(), agent: 'pi', sessionId: binding.gatewaySessionId, occurredAt: '2026-10-15T00:00:00.000Z', input: [], output: [], cut: false, metadata: {} }, parts: texts.map((text, ordinal) => ({ role: 'user', text, ordinal })) });
-  return { project, binding, items: (await store.listContext(owner, project.id, 0, 100)).items };
+  return { threadId: binding.threadId, binding, items: await threadItems(owner, binding.threadId) };
 }
 
 test('vector ranking materializes scalar scores and fetches wide parent payloads only after its limit', async t => {
-  const { project, binding } = await evidence([]);
+  const { threadId, binding } = await evidence([]);
   t.after(async () => {
-    await pool.query(`DELETE FROM "${schema}".context WHERE project_id=$1`,[project.id]);
+    await pool.query(`DELETE FROM "${schema}".context WHERE thread_id=$1`,[threadId]);
     await pool.query(`ALTER TABLE "${schema}".context ALTER COLUMN data SET STORAGE EXTENDED`);
   });
   await pool.query(`ALTER TABLE "${schema}".context ALTER COLUMN data SET STORAGE EXTERNAL`);
-  await pool.query(`INSERT INTO "${schema}".context(id,owner_id,project_id,thread_id,binding_id,archive_id,ordinal,text,data,fingerprint)
-    SELECT $2||'-'||n,$1,$2,$3,$4,'vector-performance',n,repeat('evidence ',4096),
-      jsonb_build_object('id',$2||'-'||n,'ownerId',$1::text,'projectId',$2::text,'threadId',$3::text,
-        'sourceId',$5::text,'nativeSessionId',$6::text,'archiveId','vector-performance','role','user',
+  await pool.query(`INSERT INTO "${schema}".context(id,owner_id,thread_id,binding_id,archive_id,ordinal,text,data,fingerprint)
+    SELECT $2||'-'||n,$1,$2,$3,'vector-performance',n,repeat('evidence ',4096),
+      jsonb_build_object('id',$2||'-'||n,'ownerId',$1::text,'threadId',$2::text,
+        'nativeSessionId',$4::text,'archiveId','vector-performance','role','user',
         'text',repeat('evidence ',4096),'occurredAt','2026-10-15T00:00:00.000Z','cut',false,
         'metadata',jsonb_build_object('wide',repeat(md5(n::text),2048))),'source-'||n
     FROM generate_series(1,128) n`,
-  [admin.ownerId,project.id,binding.threadId,binding.id,binding.sourceId,binding.nativeSessionId]);
+  [admin.ownerId,threadId,binding.id,binding.nativeSessionId]);
   await pool.query(`INSERT INTO "${schema}".embedding_indexes(context_id,model,index_version,dimensions,source_digest,source_fingerprint,source_characters,chunk_count)
-    SELECT id,'performance',$2,768,md5(text),fingerprint,length(text),16 FROM "${schema}".context WHERE project_id=$1`, [project.id,EMBEDDING_INDEX_VERSION]);
+    SELECT id,'performance',$2,768,md5(text),fingerprint,length(text),16 FROM "${schema}".context WHERE thread_id=$1`, [threadId,EMBEDDING_INDEX_VERSION]);
   await pool.query(`INSERT INTO "${schema}".embedding_chunks(context_id,model,ordinal,start_character,end_character,dimensions,value)
     SELECT $1||'-'||n,'performance',ordinal,ordinal*2304,(ordinal+1)*2304,768,
       ('['||CASE WHEN n=2 OR (n=1 AND ordinal=15) THEN '1,0' ELSE '0,1' END||repeat(',0',766)||']')::vector
-    FROM generate_series(1,128) n CROSS JOIN generate_series(0,15) ordinal`, [project.id]);
+    FROM generate_series(1,128) n CROSS JOIN generate_series(0,15) ordinal`, [threadId]);
   for (const relation of ['context','embedding_indexes','embedding_chunks','resources']) await pool.query(`ANALYZE "${schema}".${relation}`);
 
   const observed = new Pool({ connectionString: databaseUrl, max: 1 });
@@ -72,8 +80,8 @@ test('vector ranking materializes scalar scores and fetches wide parent payloads
     });
     client.release();
     const query = [1,...Array<number>(767).fill(0)];
-    const hits = await new PostgresStore(observed,{schema}).searchVector({ ...admin,admin:false,projectIds:[project.id] },query,'performance',project.id,8);
-    assert.deepEqual(hits.map(hit => hit.item.id),[2,1,128,127,126,125,124,123].map(n => `${project.id}-${n}`), 'Every chunk participates; a best final chunk and newest-parent ties retain exact ranking');
+    const hits = await new PostgresStore(observed,{schema}).searchVector(reader,query,'performance',8);
+    assert.deepEqual(hits.map(hit => hit.item.id),[2,1,128,127,126,125,124,123].map(n => `${threadId}-${n}`), 'Every chunk participates; a best final chunk and newest-parent ties retain exact ranking');
     assert.deepEqual(hits.map(hit => hit.score),[1,1,0,0,0,0,0,0]);
     assert.ok(hits.every(hit => hit.item.text === 'evidence '.repeat(4096) && hit.methods[0] === 'semantic'));
     assert.ok(plan,'Observe the real production query plan');
@@ -93,8 +101,8 @@ test('vector ranking materializes scalar scores and fetches wide parent payloads
   } finally { await observed.end(); }
 });
 
-test('vector eligibility guards exclude stale chunks and their legacy scalars before exact parent ranking', async () => {
-  const {project,items} = await evidence(['legacy current','chunk current','old preprocessing','old fingerprint','different dimension','other model']);
+test('vector eligibility guards exclude stale chunks, their legacy scalars, disabled threads and other owners before exact parent ranking', async () => {
+  const {items} = await evidence(['legacy current','chunk current','old preprocessing','old fingerprint','different dimension','other model']);
   await store.saveEmbedding(items[0]!.id,'eligibility',[0,1]);
   for (const index of [1,2,3]) await store.saveEmbeddingChunks(items[index]!.id,'eligibility',[{ordinal:0,start:0,end:items[index]!.text.length,vector:[1,0]}]);
   await store.saveEmbeddingChunks(items[4]!.id,'eligibility',[{ordinal:0,start:0,end:items[4]!.text.length,vector:[1,0,0]}]);
@@ -104,45 +112,44 @@ test('vector eligibility guards exclude stale chunks and their legacy scalars be
   // A scalar must remain suppressed by ANY same-model index, including stale or wrong-dimension indexes.
   await pool.query(`INSERT INTO "${schema}".embeddings(context_id,model,dimensions,value)
     SELECT unnest($1::text[]),'eligibility',2,'[1,0]'::vector`,[[items[2]!.id,items[3]!.id,items[4]!.id]]);
-  const disabled = await evidence(['disabled project']);
-  await store.saveEmbeddingChunks(disabled.items[0]!.id,'eligibility',[{ordinal:0,start:0,end:16,vector:[1,0]}]);
-  await store.updateResource(admin,disabled.project.id,{enabled:false},disabled.project.revision);
-  const denied = await evidence(['ungranted project']);
-  await store.saveEmbeddingChunks(denied.items[0]!.id,'eligibility',[{ordinal:0,start:0,end:17,vector:[1,0]}]);
+  const disabled = await evidence(['disabled thread']);
+  await store.saveEmbeddingChunks(disabled.items[0]!.id,'eligibility',[{ordinal:0,start:0,end:15,vector:[1,0]}]);
+  await store.updateResource(admin,disabled.threadId,{enabled:false},(await store.getResource(admin,disabled.threadId)).revision);
   const foreign = await evidence(['foreign owner'],{...admin,ownerId:'eligibility-foreign'});
   await store.saveEmbeddingChunks(foreign.items[0]!.id,'eligibility',[{ordinal:0,start:0,end:13,vector:[1,0]}]);
-  const principal = {...admin,admin:false,projectIds:[project.id,disabled.project.id]};
-  const hits = await store.searchVector(principal,[1,0],'eligibility',undefined,2);
+  const hits = await store.searchVector(reader,[1,0],'eligibility',2);
   assert.deepEqual(hits.map(hit=>hit.item.id),[items[1]!.id,items[0]!.id]);
   assert.deepEqual(hits.map(hit=>hit.score),[1,0]);
-  assert.deepEqual((await store.searchVector(principal,[1,0],'eligibility',project.id,1)).map(hit=>hit.item.id),[items[1]!.id]);
+  assert.deepEqual((await store.searchVector(reader,[1,0],'eligibility',1)).map(hit=>hit.item.id),[items[1]!.id]);
 });
 
-test('chunk hits collapse to parents before the limit and scope model, dimension, project and owner first', async () => {
+test('chunk hits collapse to parents before the limit and scope model, dimension and owner first', async () => {
   assert.equal(typeof store.saveEmbeddingChunks, 'function');
-  const { project, items } = await evidence(['甲😀abc tail', 'second parent', 'wrong dimension', 'wrong model']);
+  const { items } = await evidence(['甲😀abc tail', 'second parent', 'wrong dimension', 'wrong model']);
   await store.saveEmbeddingChunks(items[0]!.id, 'configured', [{ ordinal: 0, start: 0, end: 7, vector: [1, 0] }, { ordinal: 1, start: 5, end: 10, vector: [0.99, 0.01] }]);
   await store.saveEmbeddingChunks(items[1]!.id, 'configured', [{ ordinal: 0, start: 0, end: 13, vector: [0.8, 0.2] }]);
   await store.saveEmbeddingChunks(items[2]!.id, 'configured', [{ ordinal: 0, start: 0, end: 15, vector: [1, 0, 0] }]);
   await store.saveEmbeddingChunks(items[3]!.id, 'other-model', [{ ordinal: 0, start: 0, end: 11, vector: [1, 0] }]);
-  const foreign = await evidence(['foreign'], { ...admin, ownerId: 'foreign-owner' });
+  const foreignOwner: Principal = { ...admin, ownerId: 'foreign-owner' };
+  const foreign = await evidence(['foreign'], foreignOwner);
   await store.saveEmbeddingChunks(foreign.items[0]!.id, 'configured', [{ ordinal: 0, start: 0, end: 7, vector: [1, 0, 0] }]);
-  const restricted = { ...admin, admin: false, projectIds: [project.id] };
-  const hits = await store.searchVector(restricted, [1, 0], 'configured', undefined, 2);
+  const hits = await store.searchVector(reader, [1, 0], 'configured', 2);
   assert.deepEqual(hits.map(hit => hit.item.id), items.slice(0, 2).map(item => item.id));
-  assert.equal((await store.searchVector({ ...restricted, projectIds: [] }, [1, 0], 'configured', undefined, 2)).length, 0);
+  assert.deepEqual((await store.searchVector(foreignOwner, [1, 0, 0], 'configured', 5)).map(hit => hit.item.id), [foreign.items[0]!.id], 'Another owner reaches only its own vectors');
+  assert.ok(!(await store.searchVector(reader, [1, 0, 0], 'configured', 5)).some(hit => hit.item.id === foreign.items[0]!.id));
   const rows = (await pool.query(`SELECT source_digest,source_characters,index_version FROM "${schema}".embedding_indexes WHERE context_id=$1`, [items[0]!.id])).rows;
   assert.equal(rows[0].source_digest, createHash('sha256').update(items[0]!.text).digest('hex')); assert.equal(rows[0].source_characters, 10); assert.match(rows[0].index_version, /ctx2048/);
   await assert.rejects(store.saveEmbeddingChunks(items[0]!.id, 'configured', [{ ordinal: 0, start: 0, end: 5, vector: [1, 0] }]), code('INVALID_EMBEDDING_CHUNKS'));
   await assert.rejects(store.saveEmbeddingChunks(items[0]!.id, 'configured', [{ ordinal: 0, start: 0, end: 10, vector: [NaN, 0] }]), code('INVALID_VECTOR'));
-  assert.equal((await store.searchVector(restricted, [1, 0], 'configured', undefined, 2)).length, 2, 'invalid replacement leaves prior chunks intact');
+  assert.equal((await store.searchVector(reader, [1, 0], 'configured', 2)).length, 2, 'invalid replacement leaves prior chunks intact');
 });
 
-test('model-aware pending reindexes old scalars, failures back off independently, status and requeue are scoped', async () => {
+test('model-aware pending reindexes old scalars, failures back off independently, status and requeue are owner scoped', async () => {
   assert.equal(typeof store.failEmbedding, 'function');
   // Clear prior test jobs so this test has an isolated FIFO queue.
   await pool.query(`DELETE FROM "${schema}".embedding_jobs`);
-  const { project, items } = await evidence(['old bad', 'good tail']);
+  const owner: Principal = { ...admin, ownerId: 'embedding-status-owner' };
+  const { items } = await evidence(['old bad', 'good tail'], owner);
   await store.saveEmbedding(items[0]!.id, 'configured', [1, 0]);
   // This intentionally seeds a scalar from the configured marker with no chunk version.
   assert.ok((await store.pendingEmbeddings(100, 'configured')).some(item => item.id === items[0]!.id));
@@ -155,32 +162,32 @@ test('model-aware pending reindexes old scalars, failures back off independently
   const pending = await store.pendingEmbeddings(100, 'configured');
   assert.ok(!pending.some(item => item.id === items[0]!.id)); assert.ok(pending.some(item => item.id === items[1]!.id));
   await store.saveEmbeddingChunks(items[1]!.id, 'configured', [{ ordinal: 0, start: 0, end: 9, vector: [1, 0] }]);
-  assert.deepEqual(await store.embeddingStatus(admin, project.id, 'configured'), { model: 'configured', total: 2, indexed: 1, pending: 0, failed: 1 });
-  await assert.rejects(store.requeueEmbeddings({ ...admin, ownerId: 'outsider' }, project.id, 'configured'), code('NOT_FOUND'));
-  assert.equal(await store.requeueEmbeddings(admin, project.id, 'configured'), 2);
-  assert.deepEqual(await store.embeddingStatus(admin, project.id, 'configured'), { model: 'configured', total: 2, indexed: 0, pending: 2, failed: 0 });
+  assert.deepEqual(await store.embeddingStatus(owner, 'configured'), { model: 'configured', total: 2, indexed: 1, pending: 0, failed: 1 });
+  assert.deepEqual(await store.embeddingStatus({ ...owner, ownerId: 'outsider' }, 'configured'), { model: 'configured', total: 0, indexed: 0, pending: 0, failed: 0 });
+  assert.equal(await store.requeueEmbeddings({ ...owner, ownerId: 'outsider' }, 'configured'), 0, 'Another owner requeues nothing of this owner');
+  assert.equal((await store.embeddingStatus(owner, 'configured')).indexed, 1);
+  assert.equal(await store.requeueEmbeddings(owner, 'configured'), 2);
+  assert.deepEqual(await store.embeddingStatus(owner, 'configured'), { model: 'configured', total: 2, indexed: 0, pending: 2, failed: 0 });
+  assert.deepEqual(await store.embeddingStatus(reader, 'configured').then(status => status.model), 'configured');
   const jobs = (await pool.query(`SELECT attempts,next_attempt_at<=now() AS due FROM "${schema}".embedding_jobs WHERE context_id=ANY($1)`, [items.map(item => item.id)])).rows;
   assert.ok(jobs.every(job => job.attempts === 0 && job.due));
 });
 
 test('stale preprocessing chunks requeue under the same backend model and source provenance enriches old replay once', async () => {
-  const project = await store.createResource(admin, input('project', 'provenance'));
-  const thread = await store.createResource(admin, input('thread', 'thread', project.id));
-  const source = await store.createResource(admin, input('source', 'source'));
-  const binding = await store.createBinding(admin, { sourceId: source.id, projectId: project.id, threadId: thread.id, agent: 'pi', nativeSessionId: randomUUID() });
+  const binding = await ingest(admin, randomUUID());
   const exchange = { archiveId: randomUUID(), agent: 'pi', sessionId: binding.gatewaySessionId, occurredAt: '2026-10-15T00:00:00.000Z', input: [], output: [], cut: false, metadata: {} };
   const plain = { role: 'tool' as const, text: 'source tail', ordinal: 0 };
   await store.projectExchange({ binding, exchange, parts: [plain] });
-  const context = (await store.listContext(admin, project.id, 0, 10)).items[0]!;
-  await store.saveEmbeddingChunks(context.id, 'configured', [{ ordinal: 0, start: 0, end: 11, vector: [1, 0] }]);
+  const context = (await threadItems(admin, binding.threadId))[0]!;
+  await store.saveEmbeddingChunks(context.id, 'provenance', [{ ordinal: 0, start: 0, end: 11, vector: [1, 0] }]);
   await pool.query(`UPDATE "${schema}".embedding_indexes SET index_version='old-preprocessing' WHERE context_id=$1`, [context.id]);
-  assert.equal((await store.searchVector(admin, [1, 0], 'configured', project.id, 5)).length, 0);
-  assert.ok((await store.pendingEmbeddings(100, 'configured')).some(item => item.id === context.id));
-  await store.saveEmbeddingChunks(context.id, 'configured', [{ ordinal: 0, start: 0, end: 11, vector: [1, 0] }]);
+  assert.equal((await store.searchVector(admin, [1, 0], 'provenance', 5)).length, 0);
+  assert.ok((await store.pendingEmbeddings(100, 'provenance')).some(item => item.id === context.id));
+  await store.saveEmbeddingChunks(context.id, 'provenance', [{ ordinal: 0, start: 0, end: 11, vector: [1, 0] }]);
   assert.equal(await store.projectExchange({ binding, exchange, parts: [{ ...plain, kind: 'tool_result', name: 'read', cut: 5 }] }), 0);
   const enriched = (await store.fetchContext(admin, context.id, 0))[0]!;
   assert.deepEqual(enriched.metadata.archivePart, { kind: 'tool_result', name: 'read', cut: 5 }); assert.equal(enriched.cut, true);
-  assert.ok((await store.pendingEmbeddings(100, 'configured')).some(item => item.id === context.id), 'provenance digest changes invalidate old chunk completion');
+  assert.ok((await store.pendingEmbeddings(100, 'provenance')).some(item => item.id === context.id), 'provenance digest changes invalidate old chunk completion');
   assert.equal(await store.projectExchange({ binding, exchange, parts: [{ ...plain, kind: 'tool_result', name: 'read', cut: 5 }] }), 0);
   await assert.rejects(store.projectExchange({ binding, exchange, parts: [{ ...plain, kind: 'tool_result', name: 'write', cut: 5 }] }), code('ARCHIVE_CONFLICT'));
 });
@@ -193,9 +200,20 @@ test('numbered migration applies over an existing 001 schema, retains its digest
   try {
     await pool.query(`CREATE SCHEMA ${quoted}; CREATE TABLE ${quoted}.migrations(version integer PRIMARY KEY,digest text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now());`);
     await pool.query(initial); await pool.query(`INSERT INTO ${quoted}.migrations(version,digest) VALUES(1,$1)`, [digest]);
+    // Legacy project-shaped data that migration 4 must fold into owner-wide memory.
+    const legacy = (resourceId: string, kind: string, parentId: string | null) => pool.query(`INSERT INTO ${quoted}.resources(id,owner_id,kind,parent_id,data) VALUES($1,'legacy-owner',$2,$3,$4)`, [resourceId, kind, parentId, { id: resourceId, ownerId: 'legacy-owner', kind, name: resourceId, ...(parentId ? { parentId } : {}), enabled: true, config: kind === 'source' ? { projectId: 'legacy-project-a' } : {}, capabilities: [], revision: 1 }]);
+    await legacy('legacy-project-a', 'project', null); await legacy('legacy-project-b', 'project', null);
+    await legacy('legacy-thread', 'thread', 'legacy-project-a'); await legacy('legacy-source', 'source', 'legacy-project-a');
+    await pool.query(`INSERT INTO ${quoted}.tokens(id,hash,principal,label) VALUES('legacy-token',$1,$2,'legacy')`, ['c'.repeat(64), { ownerId: 'legacy-owner', subjectId: 'legacy-source', admin: false, projectIds: ['legacy-project-a'] }]);
+    await pool.query(`INSERT INTO ${quoted}.cursors(owner_id,subject_id,consumer,project_id,sequence) VALUES('legacy-owner','legacy-source','desktop','legacy-project-a',9),('legacy-owner','legacy-source','desktop','legacy-project-b',4)`);
     await migrate(pool, { schema: upgrade }); await migrate(pool, { schema: upgrade });
+    const folded = await pool.query(`SELECT id,kind,parent_id,data FROM ${quoted}.resources ORDER BY id`);
+    assert.deepEqual(folded.rows.map(row => [row.id, row.parent_id, 'parentId' in row.data]), [['legacy-source', null, false], ['legacy-thread', null, false]], 'Projects disappear and what hung under them stands alone');
+    assert.equal('projectId' in folded.rows[0].data.config, false);
+    assert.equal('projectIds' in (await pool.query(`SELECT principal FROM ${quoted}.tokens`)).rows[0].principal, false);
+    assert.deepEqual((await pool.query(`SELECT consumer,sequence::int AS sequence FROM ${quoted}.cursors`)).rows, [{ consumer: 'desktop', sequence: 4 }], 'A consumer keeps the earliest position it held, so nothing is skipped');
     const rows = (await pool.query(`SELECT version,digest FROM ${quoted}.migrations ORDER BY version`)).rows;
-    assert.deepEqual(rows.map(row=>row.version),[1,2,3]); assert.equal(rows[0].digest, digest);
+    assert.deepEqual(rows.map(row=>row.version),[1,2,3,4]); assert.equal(rows[0].digest, digest);
     await pool.query(`UPDATE ${quoted}.migrations SET digest='drift' WHERE version=2`);
     await assert.rejects(migrate(pool, { schema: upgrade }), /Migration 2 checksum differs/);
   } finally { await pool.query(`DROP SCHEMA IF EXISTS ${quoted} CASCADE`); }

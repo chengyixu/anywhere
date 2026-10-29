@@ -14,16 +14,17 @@ const url=process.env.ANYWHERE_TEST_DATABASE_URL;assert.ok(url,'isolated local d
 
 test('real upload boundary refuses a token revoked during extraction before metadata admission',async()=>{
  const pool=new Pool({connectionString:url}),schema=`upload_revoke_${randomUUID().replaceAll('-','')}`,root=await mkdtemp(join(tmpdir(),'anywhere-upload-revoke-'));
- const admin:Principal={ownerId:'upload-owner',subjectId:'admin',admin:true,projectIds:[]};let release!:()=>void;
+ const admin:Principal={ownerId:'upload-owner',subjectId:'admin',admin:true};let release!:()=>void;
  try{
   await migrate(pool,{schema});const store=new PostgresStore(pool,{schema});
-  const project=await store.createResource(admin,{kind:'project',name:'Uploads',config:{},enabled:true,capabilities:[]});
-  const thread=await store.createResource(admin,{kind:'thread',name:'Files',parentId:project.id,config:{},enabled:true,capabilities:[]});
-  const key='controlled-upload-token-only';const tokenId=await store.issueScopedToken(admin,{...admin,admin:false,subjectId:'uploader',projectIds:[project.id]},hashToken(key),'Uploader');
+  const thread=await store.createResource(admin,{kind:'thread',name:'Files',config:{},enabled:true,capabilities:[]});
+  const connection=await store.createResource(admin,{kind:'social',name:'Bot',config:{platform:'telegram',credentialRef:'BOT'},enabled:true,capabilities:[]});
+  const route=await store.bindSocial(admin,{connectionId:connection.id,senderId:'uploader',chatId:'chat',threadId:thread.id});
+  const key='controlled-upload-token-only';const tokenId=await store.issueScopedToken(admin,{ownerId:admin.ownerId,admin:false,subjectId:route.id},hashToken(key),'Uploader');
   let notify!:()=>void;const entered=new Promise<void>(r=>{notify=r;}),held=new Promise<void>(r=>{release=r;});
   const files=new AttachmentStore({pool,store,schema,root,extractor:{async extract(){notify();await held;return {text:'private extracted text',extractionInfo:{method:'pdf',truncated:false}};}}});
   const service=new AnywhereService({store,attachments:files});const app=createApp({store,service,attachments:files});
-  const form=new FormData();form.set('projectId',project.id);form.set('threadId',thread.id);form.set('file',new Blob(['%PDF-1.4\ncontrolled'],{type:'application/pdf'}),'note.pdf');
+  const form=new FormData();form.set('threadId',thread.id);form.set('file',new Blob(['%PDF-1.4\ncontrolled'],{type:'application/pdf'}),'note.pdf');
   const pending=app.request('/api/attachments',{method:'POST',headers:{authorization:`Bearer ${key}`},body:form});
   await entered;await store.revokeToken(admin,tokenId);release();
   const response=await pending;assert.equal(response.status,401);assert.equal((await response.json() as {error:{code:string}}).error.code,'UNAUTHORIZED');

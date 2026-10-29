@@ -43,7 +43,7 @@ class Config:
     def __init__(self):
         try:
             value = private_json(os.environ['ANYWHERE_OPENWEBUI_CONFIG'])
-            required = {'base_url', 'token', 'owner_id', 'openwebui_user_id', 'project_id', 'schemas_path', 'data_dir', 'timeout_seconds'}
+            required = {'base_url', 'token', 'owner_id', 'openwebui_user_id', 'schemas_path', 'data_dir', 'timeout_seconds'}
             if set(value) != required:
                 raise ValueError('config keys')
             self.__dict__.update(value)
@@ -57,7 +57,7 @@ class Config:
             self.base_url = self.base_url.rstrip('/')
             if not isinstance(self.token, str) or not self.token or any(c.isspace() for c in self.token):
                 raise ValueError('token')
-            if not all(identifier(x) for x in (self.owner_id, self.openwebui_user_id, self.project_id)):
+            if not all(identifier(x) for x in (self.owner_id, self.openwebui_user_id)):
                 raise ValueError('identity')
             if isinstance(self.timeout_seconds, bool) or not isinstance(self.timeout_seconds, (int, float)) or not 0.01 <= self.timeout_seconds <= 86400:
                 raise ValueError('deadline')
@@ -83,7 +83,7 @@ class State:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         if root.is_symlink() or root.stat().st_uid != os.getuid() or stat.S_IMODE(root.stat().st_mode) != 0o700:
             raise PipeError('CONFIGURATION')
-        self.key = digest([config.base_url, config.owner_id, config.openwebui_user_id, config.project_id, chat])
+        self.key = digest([config.base_url, config.owner_id, config.openwebui_user_id, chat])
         self.lock = os.open(root / (self.key + '.lock'), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -157,9 +157,9 @@ class API:
         except aiohttp.ClientError:
             raise PipeError('NETWORK_UNKNOWN') from None
 
-    def resource(self, value, kind, parent=None):
+    def resource(self, value, kind):
         self.config.validate('Resource', value)
-        if value['ownerId'] != self.config.owner_id or value['kind'] != kind or not value['enabled'] or (parent is not None and value.get('parentId') != parent):
+        if value['ownerId'] != self.config.owner_id or value['kind'] != kind or not value['enabled']:
             raise PipeError('INVALID_RESPONSE')
         return value
 
@@ -177,7 +177,7 @@ class API:
         for value in values:
             self.config.validate('Resource', value)
             if value.get('config', {}).get('openwebuiMarker') == marker:
-                matches.append(self.resource(value, 'thread', self.config.project_id))
+                matches.append(self.resource(value, 'thread'))
         if len(matches) > 1:
             raise PipeError('RESOURCE_CONFLICT')
         return matches[0] if matches else None
@@ -306,22 +306,18 @@ class Pipe:
                 try:
                     async with asyncio.timeout(config.timeout_seconds):
                         principal = await api.request('GET', '/api/me', schema='Principal')
-                        if principal['ownerId'] != config.owner_id or principal['admin'] is not True or principal['projectIds'] != []:
+                        if principal['ownerId'] != config.owner_id or principal['admin'] is not True:
                             raise PipeError('OWNER_REQUIRED')
-                        project = await api.request('GET', '/api/resources/' + quote(config.project_id, safe=''), schema='Resource')
-                        api.resource(project, 'project')
-                        if project['id'] != config.project_id:
-                            raise PipeError('INVALID_RESPONSE')
                         chat = state.chat()
                         if not chat['thread']:
                             if chat['reserved']:
                                 thread = await api.find_thread(chat['marker'])
                             else:
-                                resource = {'kind': 'thread', 'name': 'Open WebUI chat', 'parentId': config.project_id, 'enabled': True, 'config': {'openwebuiMarker': chat['marker']}, 'capabilities': []}
+                                resource = {'kind': 'thread', 'name': 'Open WebUI chat', 'enabled': True, 'config': {'openwebuiMarker': chat['marker']}, 'capabilities': []}
                                 config.validate('ResourceInput', resource)
                                 state.update_chat(reserved=1)
                                 try:
-                                    thread = api.resource(await api.request('POST', '/api/resources', resource, 'Resource'), 'thread', config.project_id)
+                                    thread = api.resource(await api.request('POST', '/api/resources', resource, 'Resource'), 'thread')
                                 except PipeError as error:
                                     if str(error) != 'NETWORK_UNKNOWN' and not str(error).startswith('HTTP_ERROR_5'):
                                         raise
@@ -331,7 +327,7 @@ class Pipe:
                             state.update_chat(thread=thread['id'])
                             chat = state.chat()
                         if not previous:
-                            payload = {'projectId': config.project_id, 'threadId': chat['thread'], 'input': text, 'mode': mode, 'requestId': 'openwebui-' + digest([state.key, user_id, __message_id__])}
+                            payload = {'threadId': chat['thread'], 'input': text, 'mode': mode, 'requestId': 'openwebui-' + digest([state.key, user_id, __message_id__])}
                             config.validate('RunInput', payload)
                             state.db.execute('INSERT INTO turns(chat,user,assistant,fingerprint,payload,state) VALUES(?,?,?,?,?,?)', (state.key, user_id, __message_id__, fingerprint, json.dumps(payload), 'reserved'))
                             state.db.commit()

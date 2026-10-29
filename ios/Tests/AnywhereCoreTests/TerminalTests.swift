@@ -203,11 +203,11 @@ import Testing
 }
 
 @MainActor private func terminalModel(_ transport: TerminalTransport) throws -> TerminalSessionControl {
-    TerminalSessionControl(api: AnywhereAPI(connection: try CoreConnection(origin: "https://core.example", token: "test-scope"), transport: transport), projectID: "p", threadID: "t")
+    TerminalSessionControl(api: AnywhereAPI(connection: try CoreConnection(origin: "https://core.example", token: "test-scope"), transport: transport), threadID: "t")
 }
 
 private func terminalRecord(mode: String = "observe", state: String = "active", cursor: Int = 0) -> TerminalSession {
-    TerminalSession(id: "terminal", projectId: "p", threadId: "t", targetId: "target", sourceId: "source", mode: mode, state: state, cols: 100, rows: 30, cursor: cursor)
+    TerminalSession(id: "terminal", threadId: "t", targetId: "target", sourceId: "source", mode: mode, state: state, cols: 100, rows: 30, cursor: cursor)
 }
 
 private func terminalFrame(_ seq: Int, full: Bool = true, bytes: Data = Data("\u{1b}[Hhello".utf8)) -> TerminalFrame {

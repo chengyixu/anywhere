@@ -8,10 +8,10 @@ import type { Store } from '../domain/ports.js';
 import { AppError } from '../domain/ports.js';
 import type { Principal, Resource, Run } from '../contracts/index.js';
 
-const principal: Principal = { ownerId: 'owner', subjectId: 'admin', admin: true, projectIds: ['project'] };
+const principal: Principal = { ownerId: 'owner', subjectId: 'admin', admin: true };
 const timestamp = '2026-10-14T00:00:00.000Z';
-const run: Run = { id: 'run', ownerId: 'owner', projectId: 'project', threadId: 'thread', requestId: 'request', input: 'hello', output: 'done', mode: 'discuss', state: 'completed', createdAt: timestamp, updatedAt: timestamp };
-const resource: Resource = { id: 'project', ownerId: 'owner', kind: 'project', name: 'Project', enabled: true, config: {}, capabilities: [], revision: 1, createdAt: timestamp, updatedAt: timestamp };
+const run: Run = { id: 'run', ownerId: 'owner', threadId: 'thread', requestId: 'request', input: 'hello', output: 'done', mode: 'discuss', state: 'completed', createdAt: timestamp, updatedAt: timestamp };
+const resource: Resource = { id: 'thread', ownerId: 'owner', kind: 'thread', name: 'Thread', enabled: true, config: {}, capabilities: [], revision: 1, createdAt: timestamp, updatedAt: timestamp };
 const tokenHash = createHash('sha256').update('admin-token').digest('hex');
 function fixture() {
   const tokens = new Map([[tokenHash, principal]]); const revoked: string[] = []; let cursor = 0;
@@ -19,15 +19,14 @@ function fixture() {
     health: async () => true, close: async () => {}, authenticate: async (hash: string) => tokens.get(hash) ?? null,
     issueScopedToken: async (p: Principal, claims: Principal, hash: string, label: string) => { assert.deepEqual(p, principal); assert.equal(claims.ownerId, 'owner'); assert.equal(claims.admin, false); assert.equal(label, 'Device'); tokens.set(hash, claims); return 'token-id'; },
     revokeToken: async (p: Principal, id: string) => { assert.deepEqual(p, principal); revoked.push(id); },
-    listResources: async (p: Principal, kind: unknown) => { assert.equal(p.ownerId, 'owner'); assert.equal(kind, 'project'); return [resource]; },
+    listResources: async (p: Principal, kind: unknown) => { assert.equal(p.ownerId, 'owner'); assert.equal(kind, 'thread'); return [resource]; },
     getResource: async () => resource,
     createResource: async (p: Principal, input: any) => ({ ...resource, ...input, ownerId: p.ownerId }),
     updateResource: async (_p: Principal, _id: string, _patch: any, revision: number) => { if (revision !== 1) throw new AppError('REVISION_CONFLICT', 'Resource revision has changed', 409); return { ...resource, revision: 2 }; },
     removeResource: async () => {}, listBindings: async () => [],
-    createBinding: async (p: Principal, input: any) => ({ ...input, id: 'binding', ownerId: p.ownerId, gatewaySessionId: 'opaque', createdAt: timestamp }),
-    listContext: async (_p: Principal, project: string, after: number, limit: number) => { assert.equal(project, 'project'); assert.equal(after, 0); assert.equal(limit, 30); return { items: [], cursor: 9, hasMore: false }; },
+    listContext: async (_p: Principal, after: number, limit: number) => { assert.equal(after, 0); assert.equal(limit, 30); return { items: [], cursor: 9, hasMore: false }; },
     fetchContext: async (_p: Principal, id: string, neighbors: number) => { assert.equal(id, 'item'); assert.equal(neighbors, 2); return []; },
-    getCursor: async () => cursor, ackCursor: async (_p: Principal, consumer: string, project: string, through: number) => { assert.equal(consumer, 'device'); assert.equal(project, 'project'); cursor = through; return cursor; },
+    getCursor: async () => cursor, ackCursor: async (_p: Principal, consumer: string, through: number) => { assert.equal(consumer, 'device'); cursor = through; return cursor; },
     searchLexical: async () => [], searchVector: async () => [],
     listRuns: async () => [run], getRun: async (p: Principal, id: string) => { assert.equal(p.ownerId, 'owner'); if (id !== 'run') throw new AppError('NOT_FOUND', 'Run not found', 404); return run; },
     createRun: async (p: Principal, input: any) => ({ run: { ...run, ...input, ownerId: p.ownerId, state: 'queued' as const, output: '' }, duplicate: false }),
@@ -47,35 +46,36 @@ test('Hono REST authenticates, validates shared DTOs, preserves store errors and
   assert.deepEqual(await (await request('/me')).json(), principal);
   assert.equal((await request('/me', {})).status, 401);
   assert.deepEqual(await (await request('/me', {})).json(), { error: { code: 'UNAUTHORIZED', message: 'A valid Anywhere bearer token is required' } });
-  assert.deepEqual(await (await request('/resources?kind=project')).json(), [resource]);
+  assert.deepEqual(await (await request('/resources?kind=thread')).json(), [resource]);
+  assert.equal((await request('/resources?kind=project')).status, 400, 'projects no longer exist');
   assert.equal((await request('/resources?kind=secret')).status, 400);
-  const created = await request('/resources', json({ kind: 'project', name: ' New ', ownerId: 'attacker' }));
+  const created = await request('/resources', json({ kind: 'thread', name: ' New ', ownerId: 'attacker' }));
   assert.equal(created.status, 201); assert.equal((await created.json() as any).ownerId, 'owner');
-  const invalid = await request('/resources', json({ kind: 'project', name: '' }));
+  const invalid = await request('/resources', json({ kind: 'thread', name: '' }));
   assert.equal(invalid.status, 400); assert.equal((await invalid.json() as any).error.code, 'INVALID_INPUT');
   const malformed = await request('/resources', { ...json({}), body: '{' });
   assert.equal(malformed.status, 400); assert.equal((await malformed.json() as any).error.code, 'INVALID_JSON');
-  const conflict = await request('/resources/project', { ...json({ patch: { name: 'n' }, revision: 2 }), method: 'PATCH' });
+  const conflict = await request('/resources/thread', { ...json({ patch: { name: 'n' }, revision: 2 }), method: 'PATCH' });
   assert.equal(conflict.status, 409); assert.equal((await conflict.json() as any).error.code, 'REVISION_CONFLICT');
   const minted = await (await request('/tokens', json({ subjectId: 'device', projectIds: ['project'], label: 'Device', admin: true, ownerId: 'attacker' }))).json() as any;
   assert.equal(minted.id, 'token-id'); assert.ok(minted.token.length >= 32);
   const device = await request('/me', { headers: { authorization: `Bearer ${minted.token}` } });
-  assert.deepEqual(await device.json(), { ownerId: 'owner', subjectId: 'device', admin: false, projectIds: ['project'] });
-  assert.equal((await request('/tokens', { ...json({ subjectId: 'd', projectIds: [], label: 'D' }), headers: { authorization: `Bearer ${minted.token}`, 'content-type': 'application/json' } })).status, 403);
+  assert.deepEqual(await device.json(), { ownerId: 'owner', subjectId: 'device', admin: false }, 'smuggled project grants and admin are ignored');
+  assert.equal((await request('/tokens', { ...json({ subjectId: 'd', label: 'D' }), headers: { authorization: `Bearer ${minted.token}`, 'content-type': 'application/json' } })).status, 403);
   assert.equal((await request('/tokens/token-id', { method: 'DELETE', headers: { authorization: 'Bearer admin-token' } })).status, 200); assert.deepEqual(f.revoked, ['token-id']);
-  const accepted = await request('/runs', json({ projectId: 'project', threadId: 'thread', requestId: 'r', input: 'input' }));
+  const accepted = await request('/runs', json({ threadId: 'thread', requestId: 'r', input: 'input' }));
   assert.equal(accepted.status, 202); assert.equal((await accepted.json() as any).state, 'queued');
-  assert.equal((await request('/runs', json({ projectId: 'project', threadId: 'thread', requestId: 'work', input: 'input', mode: 'work' }))).status, 202);
-  assert.equal((await request('/runs', json({ projectId: 'project', threadId: 'thread', requestId: 'attach', input: 'input', mode: 'attach' }))).status, 400);
+  assert.equal((await request('/runs', json({ threadId: 'thread', requestId: 'work', input: 'input', mode: 'work' }))).status, 202);
+  assert.equal((await request('/runs', json({ threadId: 'thread', requestId: 'attach', input: 'input', mode: 'attach' }))).status, 400);
   assert.equal((await request('/archive/sync', json({}))).status, 503);
 });
 
 test('context catchup is read-only, runtime results validated and SSE reconnect starts with durable state', async () => {
   const { createApp } = await import('./app.js'); const f = fixture(); const app = createApp({ ...f, ssePollMs: 5 });
   const auth = { authorization: 'Bearer admin-token' };
-  const page = await app.request('/api/context/catchup?projectId=project&consumer=device', { headers: auth });
+  const page = await app.request('/api/context/catchup?consumer=device', { headers: auth });
   assert.deepEqual(await page.json(), { items: [], cursor: 9, hasMore: false }); assert.equal(f.cursor(), 0);
-  const ack = await app.request('/api/context/ack', json({ projectId: 'project', consumer: 'device', through: 9 })); assert.deepEqual(await ack.json(), { cursor: 9 });
+  const ack = await app.request('/api/context/ack', json({ consumer: 'device', through: 9 })); assert.deepEqual(await ack.json(), { cursor: 9 });
   assert.equal((await app.request('/api/context/item?neighbors=-1', { headers: auth })).status, 400);
   assert.deepEqual(await (await app.request('/api/context/item', { headers: auth })).json(), []);
   assert.equal(await (await app.request('/api/runtime/source/claim', { ...json({}) })).json(), null);

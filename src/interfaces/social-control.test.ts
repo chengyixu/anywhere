@@ -6,7 +6,7 @@ import {WeixinQrLogin} from '../channels/weixin-qr.js';
 import {PostgresChannelSecrets} from '../infrastructure/channel-state/index.js';
 import type {Pool} from 'pg';
 
-const admin:Principal={ownerId:'o',subjectId:'admin',admin:true,projectIds:[]};
+const admin:Principal={ownerId:'o',subjectId:'admin',admin:true};
 const time='2026-10-14T00:00:00.000Z';
 const connection:Resource={id:'c',ownerId:'o',kind:'social',name:'WeChat',enabled:false,config:{platform:'wechat',credentialRef:'WECHAT_ACCOUNT',appId:'bot',clientVersion:'2.4.10'},capabilities:[],revision:1,createdAt:time,updatedAt:time};
 const manager={status(){return[];},async remove(){},async configure(){return{connectionId:'c',platform:'wechat' as const,state:'disabled' as const,capabilities:[]};}};
@@ -261,7 +261,7 @@ test('generic credentials are encrypted and take precedence over legacy account/
 
 test('social control requires owner admin, keeps QR sessions scoped and exposes no account tokens',async()=>{
  const {SocialControl}=await import('./social-control.js');
- const admin:Principal={ownerId:'o',subjectId:'admin',admin:true,projectIds:[]};const time='2026-10-14T00:00:00.000Z';
+ const admin:Principal={ownerId:'o',subjectId:'admin',admin:true};const time='2026-10-14T00:00:00.000Z';
  const resource:Resource={id:'c',ownerId:'o',kind:'social',name:'WeChat',enabled:false,config:{platform:'wechat',credentialRef:'WECHAT_ACCOUNT',appId:'bot',clientVersion:'2.4.10'},capabilities:[],revision:1,createdAt:time,updatedAt:time};
  let saved=false;let cancelled=false;let patched=false;
  const store={async getResource(p:Principal){if(p.ownerId!=='o')throw new Error('not found');return resource;},async updateResource(_p:Principal,_id:string,patch:unknown,revision:number){assert.equal(revision,1);assert.ok(patch);patched=true;return resource;}};

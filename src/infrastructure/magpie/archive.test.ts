@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import type { ArchivePart, SessionBinding } from '../../contracts/index.js';
 import { MagpieArchiveReader, normalizeMagpieTranscript } from './archive.js';
 
-const binding: SessionBinding = { id:'b',ownerId:'o',sourceId:'s',projectId:'p',threadId:'t',agent:'pi',nativeSessionId:'native',gatewaySessionId:'opaque',createdAt:'2026-10-14T00:00:00.000Z' };
+const binding: SessionBinding = { id:'b',ownerId:'o',sourceId:'s',threadId:'t',agent:'pi',nativeSessionId:'native',gatewaySessionId:'opaque',createdAt:'2026-10-14T00:00:00.000Z' };
 test('archive uses protected admin auth, gateway binding, stable occurrence IDs and explicit bounded provenance', async () => {
   let payload = {parts:[{role:'user',kind:'text',text:'repeat'},{role:'user',kind:'text',text:'repeat',cut:3}],cut:true,source:'gateway',captured:2};
   const server = createServer((req,res) => {

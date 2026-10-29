@@ -4,7 +4,7 @@ Read `src/contracts/index.ts` and `src/domain/ports.ts`. They are canonical. Do 
 
 ## HTTP routes
 
-All `/api/*` except `/api/health` require `Authorization: Bearer <Anywhere token>`. JSON error `{error:{code,message}}`. Auth token scopes are owner + allowed project IDs; admin may configure resources. REST returns JSON directly, not a data envelope.
+All `/api/*` except `/api/health` require `Authorization: Bearer <Anywhere token>`. JSON error `{error:{code,message}}`. Auth token scopes are owner + subject; admin may configure resources and sees everything of the owner. REST returns JSON directly, not a data envelope.
 
 - GET /api/health → Health
 - GET /api/me → Principal
@@ -16,11 +16,11 @@ All `/api/*` except `/api/health` require `Authorization: Bearer <Anywhere token
 - POST /api/bindings → SessionBindingInput → SessionBinding (has gatewaySessionId to send through Magpie)
 - POST /api/archive/sync → `{imported:number,bindings:number,errors:string[]}`; admin only, configured Magpie reader
 - POST /api/context/search → SearchQuery → SearchResult
-- GET /api/context/index/status?projectId=p → EmbeddingStatus, current model complete/pending/failed coverage
-- POST /api/context/index/rebuild → `{projectId}` → ReindexResult; admin-only explicit selected-model requeue
+- GET /api/context/index/status → EmbeddingStatus, current model complete/pending/failed coverage
+- POST /api/context/index/rebuild → no body → ReindexResult; admin-only explicit selected-model requeue
 - GET /api/context/:id?neighbors=2 → ContextItem[]
-- GET /api/context/catchup?projectId=p&consumer=s&limit=30 → ContextPage (does not acknowledge)
-- POST /api/context/ack → `{projectId,consumer,through}` → `{cursor:number}`
+- GET /api/context/catchup?consumer=s&limit=30 → ContextPage (does not acknowledge)
+- POST /api/context/ack → `{consumer,through}` → `{cursor:number}`
 - GET /api/runs?threadId=t → Run[]
 - POST /api/runs → RunInput → Run, HTTP 202
 - GET /api/runs/:id → Run
@@ -30,15 +30,15 @@ All `/api/*` except `/api/health` require `Authorization: Bearer <Anywhere token
 - POST /api/runtime/:sourceId/claim → RuntimeTask or null
 - POST /api/runtime/:sourceId/tasks/:taskId/complete → RuntimeResult → Run
 
-Source/device/social/deployment configuration uses Resource. Thread/workspace/source can parent to project/device; Resource config holds typed integration-specific runtime settings. No secrets in Resource.config; credential refs point to protected environment/file store, never return values. A thread's parentId is its projectId. A social resource config: `{platform:'telegram'|'wechat',credentialRef:'ENV_NAME', ...}`. Internal input/delivery admission called through application service, not a public arbitrary platform webhook without verification.
+Source/device/social/deployment configuration uses Resource. Workspace/source can parent to a device or source; threads have no parent; Resource config holds typed integration-specific runtime settings. No secrets in Resource.config; credential refs point to protected environment/file store, never return values. A social resource config: `{platform:'telegram'|'wechat',credentialRef:'ENV_NAME', ...}`. Internal input/delivery admission called through application service, not a public arbitrary platform webhook without verification.
 
 ## Source and runtime rules
 
-`Store` validates project scope for context/runs; `createBinding` requires authorized source + project/thread consistency. `ownerId` must come from auth, not request input. A gatewaySessionId is an opaque source/owner-specific generated ID. ArchiveReader reads existing Magpie API (admin auth server-side), normalizes with retained archive provenance; no per-machine duplicate upload required.
+`Store` scopes context/runs by owner and subject; `ingestSessions` binds every inventoried gateway session to its own thread. `ownerId` must come from auth, not request input. A gatewaySessionId is an opaque source/owner-specific generated ID. ArchiveReader reads existing Magpie API (admin auth server-side), normalizes with retained archive provenance; no per-machine duplicate upload required.
 
 AgentRunner uses hosted Pi with explicit tools; Magpie base URL/token/model configured explicitly from protected env. No default vendor/login switching. Embeddings uses explicit Gemma endpoint/model. Missing config is a 503 or explicit SearchResult semantic unavailable, never fake semantic ranking.
 
-Runtime connectors poll/claim via outbound HTTP, invoking only selected registered Herdr source targets. No arbitrary server-provided shell string execution. Unknown outcomes aren't automatically repeated. Social connection adapters run only when explicitly enabled with secret refs available; sender/project binding precedes dispatch; long-task output remains stored if delivery fails.
+Runtime connectors poll/claim via outbound HTTP, invoking only selected registered Herdr source targets. No arbitrary server-provided shell string execution. Unknown outcomes aren't automatically repeated. Social connection adapters run only when explicitly enabled with secret refs available; sender/conversation binding precedes dispatch; long-task output remains stored if delivery fails.
 
 ## Work ownership
 

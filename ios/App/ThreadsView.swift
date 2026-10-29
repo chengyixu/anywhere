@@ -2,78 +2,48 @@ import SwiftUI
 import AnywhereCore
 import UniformTypeIdentifiers
 
-struct ProjectsView: View {
+struct ThreadsView: View {
     let session: AppSession
     @Bindable var registry: ResourceRegistry
-    @State private var createProject = false
+    @State private var createThread = false
     var body: some View {
         NavigationStack {
             List {
                 if let error = registry.error { ErrorNotice(text: error) }
-                if registry.projects.isEmpty && !registry.isLoading {
-                    ContentUnavailableView("No projects", systemImage: "square.stack.3d.up", description: Text("Create a project or ask your administrator for a project grant."))
-                }
-                ForEach(registry.projects, id: \.id) { project in
+                ForEach(registry.threads, id: \.id) { thread in
                     NavigationLink {
-                        ThreadsView(session: session, registry: registry, project: project)
-                    } label: { ResourceRow(resource: project) }
+                        ConversationScreen(session: session, registry: registry, thread: thread)
+                    } label: { ResourceRow(resource: thread) }
+                }
+                if registry.threads.isEmpty && !registry.isLoading {
+                    ContentUnavailableView("No conversations", systemImage: "bubble.left.and.bubble.right", description: Text(session.principal?.admin == true ? "Start a thread to discuss ideas or execute work with shared core memory." : "Ask your administrator to create a thread."))
                 }
             }
-            .overlay { if registry.isLoading && registry.resources.isEmpty { ProgressView("Loading projects") } }
-            .navigationTitle("Projects")
+            .overlay { if registry.isLoading && registry.resources.isEmpty { ProgressView("Loading conversations") } }
+            .navigationTitle("Conversations")
             .refreshable { await registry.reload() }
             .toolbar {
                 if session.principal?.admin == true {
                     ToolbarItem(placement: .primaryAction) {
-                        Button { createProject = true } label: { Label("New project", systemImage: "plus") }
+                        Button { createThread = true } label: { Label("New thread", systemImage: "square.and.pencil") }
                     }
                 }
             }
-            .sheet(isPresented: $createProject) { ResourceEditor(registry: registry, kind: "project") }
+            .sheet(isPresented: $createThread) { ResourceEditor(registry: registry, kind: "thread") }
         }
-    }
-}
-
-struct ThreadsView: View {
-    let session: AppSession
-    @Bindable var registry: ResourceRegistry
-    let project: Resource
-    @State private var createThread = false
-    var body: some View {
-        List {
-            if let error = registry.error { ErrorNotice(text: error) }
-            ForEach(registry.threads(projectID: project.id), id: \.id) { thread in
-                NavigationLink {
-                    ConversationScreen(session: session, registry: registry, project: project, thread: thread)
-                } label: { ResourceRow(resource: thread) }
-            }
-            if registry.threads(projectID: project.id).isEmpty {
-                ContentUnavailableView("No conversations", systemImage: "bubble.left.and.bubble.right", description: Text(session.principal?.admin == true ? "Start a thread to discuss ideas or execute work with shared core memory." : "Ask your administrator to create a thread in this project."))
-            }
-        }
-        .navigationTitle(project.name)
-        .refreshable { await registry.reload() }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { createThread = true } label: { Label("New thread", systemImage: "square.and.pencil") }
-                    .disabled(!project.enabled || session.principal?.admin != true)
-            }
-        }
-        .sheet(isPresented: $createThread) { ResourceEditor(registry: registry, kind: "thread", parentID: project.id) }
     }
 }
 
 struct ConversationScreen: View {
     let session: AppSession
     let registry: ResourceRegistry
-    let project: Resource
     let thread: Resource
     @State private var conversation: ThreadConversation?
     @State private var error: String?
     var body: some View {
         Group {
             if let conversation {
-                ConversationView(conversation: conversation, registry: registry, project: project, thread: thread)
+                ConversationView(conversation: conversation, registry: registry, thread: thread)
             } else if let error { ContentUnavailableView("Draft unavailable", systemImage: "lock", description: Text(error)) }
             else { ProgressView() }
         }
@@ -82,7 +52,7 @@ struct ConversationScreen: View {
         .task {
             guard conversation == nil else { return }
             do {
-                conversation = try ThreadConversation(api: registry.api, projectID: project.id, threadID: thread.id, persistence: session.persistence, storageKey: session.draftKey(projectID: project.id, threadID: thread.id))
+                conversation = try ThreadConversation(api: registry.api, threadID: thread.id, persistence: session.persistence, storageKey: session.draftKey(threadID: thread.id))
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -91,7 +61,6 @@ struct ConversationScreen: View {
 struct ConversationView: View {
     @Bindable var conversation: ThreadConversation
     let registry: ResourceRegistry
-    let project: Resource
     let thread: Resource
     @Environment(\.scenePhase) private var scenePhase
     @State private var mode = "discuss"
@@ -106,13 +75,11 @@ struct ConversationView: View {
     @State private var downloadedType = UTType.data
     @State private var showExport = false
     @State private var showTerminal = false
-    private var targets: [Resource] { ResourceSelection.runtimeTargets(registry.resources, projectID: project.id, mode: mode) }
+    private var targets: [Resource] { ResourceSelection.runtimeTargets(registry.resources, mode: mode) }
     private var targetUnavailable: Bool { (mode == "attach" || (mode == "work" && !target.isEmpty)) && !targets.contains(where: { $0.id == target }) }
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
-                Label(project.name, systemImage: "square.stack.3d.up")
-                    .font(.caption).foregroundStyle(.secondary)
                 if conversation.runs.isEmpty && !conversation.isRefreshing {
                     ContentUnavailableView("Start a conversation", systemImage: "bubble.left.and.bubble.right", description: Text("Discuss answers with memory fetched from the core. Work executes with the same memory on hosted Pi by default."))
                 }
@@ -137,7 +104,7 @@ struct ConversationView: View {
             }
             .padding()
         }
-        .sheet(isPresented: $showTerminal) { NavigationStack { TerminalScreen(registry: registry, project: project, thread: thread) } }
+        .sheet(isPresented: $showTerminal) { NavigationStack { TerminalScreen(registry: registry, thread: thread) } }
         .refreshable { await conversation.refresh() }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .toolbar {
@@ -150,7 +117,7 @@ struct ConversationView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
-            if attachmentHistory == nil { attachmentHistory = AttachmentHistory(api: registry.api, projectID: project.id, threadID: thread.id) }
+            if attachmentHistory == nil { attachmentHistory = AttachmentHistory(api: registry.api, threadID: thread.id) }
             await conversation.refresh()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(conversation.isPollingNeeded ? 2 : 10)) }
@@ -228,7 +195,7 @@ struct ConversationView: View {
             HStack {
                 Button { showFileImporter = true } label: { Label("Attachment", systemImage: "paperclip") }
                     .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
-                    .disabled(!conversation.canAddAttachment || speech.isRecording || !thread.enabled || !project.enabled)
+                    .disabled(!conversation.canAddAttachment || speech.isRecording || !thread.enabled)
                     .accessibilityHint("Choose a file up to 10 MiB to include with your message")
                     .accessibilityIdentifier("addAttachment")
                 Button {
@@ -247,7 +214,7 @@ struct ConversationView: View {
                     Task { await conversation.submit(mode: mode, targetID: target.isEmpty ? nil : target) }
                 } label: { Label("Send", systemImage: "arrow.up") }
                 .buttonStyle(.borderedProminent)
-                .disabled(conversation.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || conversation.hasUnconfirmedSubmission || conversation.isSubmitting || conversation.isUploading || showFileImporter || speech.isRecording || targetUnavailable || !thread.enabled || !project.enabled)
+                .disabled(conversation.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || conversation.hasUnconfirmedSubmission || conversation.isSubmitting || conversation.isUploading || showFileImporter || speech.isRecording || targetUnavailable || !thread.enabled)
                 .accessibilityIdentifier("sendMessage")
             }
         }

@@ -9,7 +9,7 @@ Main owns src/application/service.ts and PostgresStore. This file records actual
 - get/list/create/update/removeResource; updateResource(p,id,patch,revision).
 - createBinding(p,input), listBindings(p).
 - issueScopedToken(p,TokenInput): TokenResponse (random token returned once); revokeToken(p,id).
-- syncArchive(p): ArchiveSyncResult, search(p,SearchQuery): SearchResult, fetchContext(p,id,neighbors?), catchup(p,projectId,consumer,limit?), ackCursor(p,consumer,projectId,through).
+- syncArchive(p): ArchiveSyncResult, search(p,SearchQuery): SearchResult, fetchContext(p,id,neighbors?), catchup(p,consumer,limit?), ackCursor(p,consumer,through).
 - createRun(p,RunInput): Run (not wrapped admission); listRuns(p,threadId?),getRun(p,id),cancelRun(p,id).
 - tick(): boolean (one request processed or dispatched), recover(): number, indexPending(limit?): number.
 - bindSocial(p,input), authorizeSocial(SocialRoute), admitSocial(SocialInput),pendingDeliveries(),finishDelivery(id,state,externalId?,error?).

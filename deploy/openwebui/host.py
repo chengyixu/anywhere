@@ -115,7 +115,6 @@ def prepare(args):
         raise ValueError('Invalid dedicated release name')
     if not isinstance(args.owner_id, str) or not 0 < len(args.owner_id) <= 256 or any(ord(c) < 32 for c in args.owner_id):
         raise ValueError('Invalid owner identifier')
-    uuid.UUID(args.project_id)
     client = json.loads(private_read(args.client_file))
     token = client.get('token')
     if not isinstance(token, str) or not token or any(c.isspace() for c in token):
@@ -136,8 +135,7 @@ def prepare(args):
     mapping = {
         'base_url': 'http://127.0.0.1:4875', 'token': token,
         'owner_id': args.owner_id, 'openwebui_user_id': str(uuid.UUID(int=0)),
-        'project_id': args.project_id, 'schemas_path': '/run/anywhere/schemas.json',
-        'data_dir': '/app/backend/data/anywhere', 'timeout_seconds': 3600,
+        'schemas_path': '/run/anywhere/schemas.json', 'data_dir': '/app/backend/data/anywhere', 'timeout_seconds': 3600,
     }
     if mapping_path.exists() or mapping_path.is_symlink():
         old = json.loads(private_read(mapping_path))
@@ -267,7 +265,7 @@ def main():
     commands = parser.add_subparsers(dest='operation', required=True)
     commands.add_parser('preflight')
     setup = commands.add_parser('prepare')
-    for field in ('release', 'client-file', 'owner-id', 'project-id', 'schemas-file', 'pipe-file'):
+    for field in ('release', 'client-file', 'owner-id', 'schemas-file', 'pipe-file'):
         setup.add_argument('--' + field, required=True)
     setup.add_argument('--admin-email', default='owner@openwebui.local')
     setup.add_argument('--admin-name', default='Owner')

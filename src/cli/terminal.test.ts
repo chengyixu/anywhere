@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { AnywhereClient } from '../client/index.js';
 import { TerminalExchangeSchema } from '../contracts/terminal.js';
-const session = { id: 'terminal', sourceId: 'source', projectId: 'project', threadId: 'thread', targetId: 'work', mode: 'control', cols: 80, rows: 24, state: 'opening', cursor: 0 };
+const session = { id: 'terminal', sourceId: 'source', threadId: 'thread', targetId: 'work', mode: 'control', cols: 80, rows: 24, state: 'opening', cursor: 0 };
 const task = { session, lease: 'lease', nativeTargetId: 'selected', after: 0 };
-const principal = { subjectId: 'source', ownerId: 'owner', admin: false, projectIds: ['project'] };
+const principal = { subjectId: 'source', ownerId: 'owner', admin: false };
 const config = { sourceId: 'source', binary: '/usr/bin/false', targets: [{ id: 'selected', agentId: 'native-agent' }], env: { HERDR_SOCKET_PATH: '/controlled/unused.sock' } };
 const frame = { type: 'terminal.frame', seq: 7, encoding: 'ansi', width: 80, height: 24, full: true, bytes: Buffer.from('\u001b[2Jhello').toString('base64') };
 const { type: _type, ...canonicalFrame } = { ...frame, seq: 1 };
@@ -99,12 +99,12 @@ test('terminal connector rejects a repeated session or lease without reopening i
   assert.equal(opens, 1); assert.equal(stops, 1);
 });
 
-test('terminal connector refuses task source and project mismatches without opening a native target', async () => {
+test('terminal connector refuses a task for another source without opening a native target', async () => {
   const path = './terminal.js'; const module = await import(path);
-  for (const session of [{ ...task.session, sourceId: 'foreign' }, { ...task.session, projectId: 'foreign' }]) {
+  for (const session of [{ ...task.session, sourceId: 'foreign' }]) {
     let opens = 0;
     const client = { me: async () => principal, claimTerminal: async () => ({ ...task, session }), exchangeTerminal: async () => ({ commands: [], closed: true }) };
-    await assert.rejects(module.runTerminalConnector(client, config, { once: true, runtime: { open: async () => { opens++; throw new Error('unexpected launch'); } } }), /source|project|grant/i);
+    await assert.rejects(module.runTerminalConnector(client, config, { once: true, runtime: { open: async () => { opens++; throw new Error('unexpected launch'); } } }), /source|grant/i);
     assert.equal(opens, 0);
   }
 });

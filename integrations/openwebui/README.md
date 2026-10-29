@@ -10,14 +10,13 @@ The private configuration is a current-user owned regular mode0600 JSON file; `A
   "token": "<existing owner admin token>",
   "owner_id": "local-owner",
   "openwebui_user_id": "<provisioned Open WebUI user ID>",
-  "project_id": "<existing Anywhere project ID>",
   "schemas_path": "/run/anywhere/schemas.json",
   "data_dir": "/app/backend/data/anywhere",
   "timeout_seconds": 3600
 }
 ```
 
-Cleartext HTTP is allowed only on literal loopback. The adapter checks `/api/me` for the configured owner, admin=true and empty projectIds, then checks the configured project before any remote mutation. Only the injected Open WebUI user ID is accepted. No body identity can replace it.
+Cleartext HTTP is allowed only on literal loopback. The adapter checks `/api/me` for the configured owner, and admin=true before any remote mutation. Only the injected Open WebUI user ID is accepted. No body identity can replace it.
 
 Each saved Open WebUI chat maps to one durable Anywhere thread. Each user turn maps to one deterministic request ID and accepted run; input and earlier-history comparisons use the same leading/trailing whitespace normalization. SQLite reservations are written before POST; nonblocking per-chat file locks serialize different Function instances/workers. A lost response causes a bounded GET reconciliation, never another mutation attempt. Run reconciliation requires the core's authenticated `GET /api/runs?threadId=...&requestId=...` filter to apply before its oldest-first 500-row limit. Unresolved operations remain reserved across restarts. A duplicate completed turn returns its stored answer; legacy completed rows with NULL results recover through authenticated GET by run ID or filtered request lookup, never POST. Empty-string answers remain valid cached results. Changed payloads, edits, branches, regeneration, multiple model children and attachments require a new chat. New turns must parent the previous completed assistant message. Temporary/imported history is rejected conservatively.
 

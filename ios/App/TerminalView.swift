@@ -5,7 +5,6 @@ import AnywhereCore
 
 struct TerminalScreen: View {
     let registry: ResourceRegistry
-    let project: Resource
     let thread: Resource
     @Environment(\.scenePhase) private var scenePhase
     @State private var terminal: TerminalSessionControl
@@ -14,15 +13,14 @@ struct TerminalScreen: View {
     @State private var cols = 100
     @State private var rows = 30
 
-    init(registry: ResourceRegistry, project: Resource, thread: Resource) {
-        self.registry = registry; self.project = project; self.thread = thread
-        _terminal = State(initialValue: TerminalSessionControl(api: registry.api, projectID: project.id, threadID: thread.id))
+    init(registry: ResourceRegistry, thread: Resource) {
+        self.registry = registry; self.thread = thread
+        _terminal = State(initialValue: TerminalSessionControl(api: registry.api, threadID: thread.id))
     }
     private var targets: [Resource] {
         registry.resources.filter { resource in
             guard ["source", "workspace"].contains(resource.kind),
                   ResourceSelection.isEffectivelyEnabled(resource, in: registry.resources),
-                  resource.kind == "workspace" ? resource.parentId == project.id : resource.config["projectId"]?.stringValue == project.id,
                   resource.config["nativeTargetId"]?.stringValue?.isEmpty == false else { return false }
             let sourceID = resource.kind == "source" ? resource.id : resource.config["sourceId"]?.stringValue
             return registry.resources.contains { source in
@@ -59,7 +57,7 @@ struct TerminalScreen: View {
             if terminal.isOpening { ProgressView("Opening terminal") }
             if let error = terminal.error { ErrorNotice(text: error) }
             if targets.isEmpty {
-                ContentUnavailableView("No terminal targets", systemImage: "terminal", description: Text("Register an enabled source with terminal observation capability and a native target in this project."))
+                ContentUnavailableView("No terminal targets", systemImage: "terminal", description: Text("Register an enabled source with terminal observation capability and a native target."))
             } else {
                 NativeTerminalView(terminal: terminal, dimensions: { width, height in cols = width; rows = height })
                     .privacySensitive()

@@ -13,7 +13,7 @@ async function fixture(script: string, action: (binary: string, root: string) =>
   await writeFile(binary, `#!${process.execPath}\n${script}`, { mode: 0o700 });
   try { await action(binary, root); } finally { await rm(root, { recursive: true, force: true }); }
 }
-const task: TerminalTask = { session: { id: 'terminal', sourceId: 'source', projectId: 'project', threadId: 'thread', targetId: 'work', mode: 'control', state: 'opening', cursor: 0, cols: 80, rows: 24 }, nativeTargetId: 'selected', lease: 'lease', after: 0 };
+const task: TerminalTask = { session: { id: 'terminal', sourceId: 'source', threadId: 'thread', targetId: 'work', mode: 'control', state: 'opening', cursor: 0, cols: 80, rows: 24 }, nativeTargetId: 'selected', lease: 'lease', after: 0 };
 const frame = { type: 'terminal.frame', seq: 7, encoding: 'ansi', width: 80, height: 24, full: true, bytes: Buffer.from('\u001b[2Jhello').toString('base64') };
 const socketEnv = { HERDR_SOCKET_PATH: '/controlled/unused.sock' };
 const controlled = `const fs=require('node:fs');

@@ -3,7 +3,7 @@ import { inspect } from 'node:util';
 import { createServer, type RequestListener } from 'node:http';
 import { test } from 'node:test';
 import { MagpieHistoryReader } from './history.js';
-import { HistoryAdoptInputSchema, HistoryInventorySchema, HistorySessionSchema } from '../../contracts/history.js';
+import { HistoryInventorySchema, HistorySessionSchema } from '../../contracts/history.js';
 
 async function serve(handler: RequestListener) {
   const server = createServer(handler);
@@ -216,13 +216,7 @@ test('history rejects credential and endpoint injection before making a request'
   });
 });
 
-test('canonical history contracts preserve existing identity and reject extra adoption controls', () => {
-  const input = { sourceId: 'source', projectId: 'project', threadId: 'thread', agent: 'pi', sessionId: 'existing:gateway-session' };
-  assert.deepEqual(HistoryAdoptInputSchema.parse(input), input);
-  for (const changed of [{ ...input, sessionId: '' }, { ...input, projectId: '' }, { ...input, agent: '' },
-    { ...input, adminUrl: 'http://localhost' }, { ...input, cookieName: 'other' }, { ...input, gatewaySessionId: 'invented-id' }]) {
-    assert.equal(HistoryAdoptInputSchema.safeParse(changed).success, false);
-  }
+test('canonical history contracts accept only exact metadata; sessions are never adopted', () => {
   const metadata = { agent: 'pi', id: 'one', key: 'pi:one', source: 'gateway', retainedTextBytes: 0, recording: false };
   assert.deepEqual(HistorySessionSchema.parse(metadata), metadata);
   assert.equal(HistorySessionSchema.safeParse({ ...metadata, source: 'inferred' }).success, false);

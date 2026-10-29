@@ -2,7 +2,7 @@
 
 Status: implemented foundation; external integration admission remains explicit.
 
-One logical Anywhere core owns identity, project/thread bindings, retrieval projections and runs. PostgreSQL provides transactions, jobs, cursors and lexical/vector retrieval. Keep domain and use cases independent of HTTP/agent/storage implementations. Existing Magpie is the original LLM evidence and provider authority; no duplicate local conversation collectors or provider registry.
+One logical Anywhere core owns identity, session/thread bindings, retrieval projections and runs. PostgreSQL provides transactions, jobs, cursors and lexical/vector retrieval. Keep domain and use cases independent of HTTP/agent/storage implementations. Existing Magpie is the original LLM evidence and provider authority; no duplicate local conversation collectors or provider registry.
 
 A typed Zod contract generates OpenAPI, JSON Schema, fixtures and Swift models. Web, CLI, MCP, Pi tools and channel adapters depend on it. Native sessions and filesystem state remain native. Hosted Pi has explicit tools and resources, not the host's ambient configuration.
 

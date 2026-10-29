@@ -29,22 +29,22 @@ import Observation
         }
     }
     public var isPollingNeeded: Bool { hasUnconfirmedSubmission || runs.contains { ["queued", "running"].contains($0.state) } }
-    public init(api: AnywhereAPI, projectID: String, threadID: String, persistence: any SecureStore, storageKey: String) throws {
+    public init(api: AnywhereAPI, threadID: String, persistence: any SecureStore, storageKey: String) throws {
         self.api = api
         self.persistence = persistence
         self.storageKey = storageKey
         if let data = try persistence.read(key: storageKey) {
             let saved = try JSONDecoder().decode(SavedDraft.self, from: data)
-            guard saved.draft.projectId == projectID && saved.draft.threadId == threadID else { throw ConnectionError.invalidPath }
+            guard saved.draft.threadId == threadID else { throw ConnectionError.invalidPath }
             draft = saved.draft
             hasUnconfirmedSubmission = saved.unconfirmed
             activeRunIDs = saved.activeRunIDs ?? []
             let savedAttachments = saved.attachments ?? []
             guard savedAttachments.count <= RunInput.attachmentLimit,
-                  savedAttachments.allSatisfy({ $0.projectId == projectID && $0.threadId == threadID }) else { throw ConnectionError.invalidPath }
+                  savedAttachments.allSatisfy({ $0.threadId == threadID }) else { throw ConnectionError.invalidPath }
             attachments = savedAttachments
         } else {
-            draft = ChatDraft(projectId: projectID, threadId: threadID)
+            draft = ChatDraft(threadId: threadID)
             hasUnconfirmedSubmission = false
         }
     }
@@ -65,8 +65,8 @@ import Observation
     }
     private func uploadAndPersist(name: String, mimeType: String, bytes: Data) async {
         do {
-            var attachment = try await api.uploadAttachment(AttachmentInput(projectId: draft.projectId, threadId: draft.threadId, name: name, mimeType: mimeType), bytes: bytes)
-            guard attachment.projectId == draft.projectId && attachment.threadId == draft.threadId,
+            var attachment = try await api.uploadAttachment(AttachmentInput(threadId: draft.threadId, name: name, mimeType: mimeType), bytes: bytes)
+            guard attachment.threadId == draft.threadId,
                   attachment.name == name && attachment.mimeType == mimeType,
                   ["text", "unsupported"].contains(attachment.extraction) else { throw APIClientError(status: 201, code: "INVALID_RESPONSE") }
             // The server owns extracted evidence. Keychain needs only references and display metadata.
@@ -104,7 +104,7 @@ import Observation
             for id in activeRunIDs where !values.contains(where: { $0.id == id }) {
                 values.append(try await api.run(id: id))
             }
-            guard values.allSatisfy({ $0.projectId == draft.projectId && $0.threadId == draft.threadId }) else { throw APIClientError(status: 200, code: "INVALID_RESPONSE") }
+            guard values.allSatisfy({ $0.threadId == draft.threadId }) else { throw APIClientError(status: 200, code: "INVALID_RESPONSE") }
             runs = values.sorted { $0.createdAt < $1.createdAt }
             activeRunIDs = runs.filter { ["queued", "running"].contains($0.state) }.map(\.id)
             save()
@@ -133,8 +133,8 @@ import Observation
         isSubmitting = true
         defer { isSubmitting = false }
         do {
-            let run = try await api.submit(RunInput(projectId: draft.projectId, threadId: draft.threadId, input: draft.text, requestId: draft.requestId, mode: mode, targetId: targetID, attachmentIds: attachments.isEmpty ? nil : attachments.map(\.id)))
-            guard run.requestId == draft.requestId && run.threadId == draft.threadId && run.projectId == draft.projectId else { throw APIClientError(status: 200, code: "INVALID_RESPONSE") }
+            let run = try await api.submit(RunInput(threadId: draft.threadId, input: draft.text, requestId: draft.requestId, mode: mode, targetId: targetID, attachmentIds: attachments.isEmpty ? nil : attachments.map(\.id)))
+            guard run.requestId == draft.requestId && run.threadId == draft.threadId else { throw APIClientError(status: 200, code: "INVALID_RESPONSE") }
             runs.removeAll { $0.id == run.id }
             runs.append(run)
             activeRunIDs = runs.filter { ["queued", "running"].contains($0.state) }.map(\.id)

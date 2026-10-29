@@ -14,7 +14,7 @@ The selected host is203.0.113.10, Linux amd64. Native deployment keeps these pat
 | `/opt/anywhere/bin/node`, `/opt/anywhere/bin/herdr` | Explicit native runtime binaries. The installer pins/checks Herdr0.9.5 and copies the existing Node24 binary from the prior core container. |
 | `/opt/anywhere/bin/pi` | Ordinary interactive Pi wrapper using the installed pinned Pi1.1.0 runtime under `/opt/anywhere/runtime`. |
 | `/opt/anywhere/private/core.env` | Protected raw environment reused by the native launcher; keep credentials out of source and logs. |
-| `/opt/anywhere/private/remote-pi-client.json`, `remote-pi-binding.json` | Protected core grant and explicit source/project/thread binding for the interactive Pi recall extension. |
+| `/opt/anywhere/private/remote-pi-client.json`, `remote-pi-binding.json` | Protected core grant and Magpie URL for the interactive Pi recall extension. |
 | `/opt/anywhere/state` | Durable core state, original attachments and hosted Pi sessions under `pi-sessions`. |
 | `/opt/anywhere/pi-agent` | Ordinary Pi resource directory used by the hosted SDK runner and interactive CLI. Its provider/settings files contain protected configuration. |
 | `/opt/anywhere/models` | Existing pinned embedding/speech model files; the native launcher translates legacy `/models/` configuration to this host path. |
