@@ -10,7 +10,7 @@ The selected host is203.0.113.10, Linux amd64. Native deployment keeps these pat
 
 | Path or listener | Owner and use |
 | --- | --- |
-| `/opt/anywhere/current` | Selected release symlink; the deployed native-memory freshness and compaction repair selects `/opt/anywhere/releases/memory-freshness-compact-20261019`. The prior `memory-freshness-20261019` release remains available. |
+| `/opt/anywhere/current` | Selected release symlink; the selected release is `/opt/anywhere/releases/remove-projects-20261029` (no projects; every Magpie gateway session is ingested; migration 004 applied 2026-10-29 in 1.4 s on the live database, pre-migration dump in `/opt/anywhere/backups/remove-projects-20261029/`). The prior `openwebui-cancel-20261028` release remains on disk but cannot run on the migrated schema. |
 | `/opt/anywhere/bin/node`, `/opt/anywhere/bin/herdr` | Explicit native runtime binaries. The installer pins/checks Herdr0.9.5 and copies the existing Node24 binary from the prior core container. |
 | `/opt/anywhere/bin/pi` | Ordinary interactive Pi wrapper using the installed pinned Pi1.1.0 runtime under `/opt/anywhere/runtime`. |
 | `/opt/anywhere/private/core.env` | Protected raw environment reused by the native launcher; keep credentials out of source and logs. |
