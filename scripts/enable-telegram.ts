@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import {writeFile} from 'node:fs/promises';
+import {AnywhereClient} from '../src/client/index.js';
+import {loadClientConfig} from '../src/client/config.js';
+
+const workspace='/home/you/nexora/internal/operation/workspaces/anywhere';
+const config={...await loadClientConfig(process.env,`${workspace}/state/cloud-client.json`),baseUrl:'http://127.0.0.1:14875'};
+const client=new AnywhereClient(config);
+const resources=await client.listResources();
+const connectionId='f3a11758-d45b-4f5b-97dd-91aa026b1727';
+let connection=resources.find(r=>r.id===connectionId)!;
+assert.ok(connection);
+assert.equal(connection.config.accountId,'8994166784');
+assert.ok(connection.config.credentialRef);
+const wechat=resources.find(r=>r.id==='c8e118e3-1140-459c-a6c0-d2c8f332368f')!;
+if(!connection.enabled)connection=await client.updateResource(connection.id,{enabled:true,config:{...connection.config,outboundEnabled:false}},connection.revision);
+const binding=await client.bindSocial({connectionId,senderId:'7575867154',chatId:'7575867154',projectId:'85c56424-4977-4e1b-b57c-43333da44920',threadId:'a256c425-fa7b-4263-883b-fb436093b332',execution:{mode:'work'}});
+connection=(await client.listResources('social')).find(r=>r.id===connectionId)!;
+if(connection.config.outboundEnabled!==true)connection=await client.updateResource(connection.id,{config:{...connection.config,outboundEnabled:true}},connection.revision);
+const report={connectionId,accountId:connection.config.accountId,username:'nexora_anywhere_bot',enabled:connection.enabled,outboundEnabled:connection.config.outboundEnabled,revision:connection.revision,bindingId:binding.id,threadId:binding.config.threadId,projectId:binding.parentId,execution:binding.config.execution,senderId:binding.config.senderId,chatId:binding.config.chatId};
+await writeFile(`${workspace}/state/telegram-enabled-20261016.json`,JSON.stringify(report,null,2),{mode:0o600});
+console.log(JSON.stringify(report));

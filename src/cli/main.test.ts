@@ -84,13 +84,25 @@ test('CLI dispatches resource CRUD, native enrollment/binding, context, runs, ar
   });
 });
 
+test('CLI social binding supports remote Pi Work and optional native selection', async () => {
+  const { runCli } = await import('./main.js');
+  await serverTest(async (baseUrl, requests) => {
+    const options = { env: { ANYWHERE_URL: baseUrl, ANYWHERE_TOKEN: 'cli-private-token' }, stdout: (_text:string) => {}, stderr: (_text:string) => {} };
+    const base = ['socials','bind','--connection','wechat','--sender','sender','--chat','chat','--project','project','--thread','thread'];
+    assert.equal(await runCli([...base,'--mode','work'], options), 0);
+    assert.deepEqual((requests[0]?.body as {execution:unknown}).execution, {mode:'work'});
+    assert.equal(await runCli([...base,'--mode','work','--target','native'], options), 0);
+    assert.deepEqual((requests[1]?.body as {execution:unknown}).execution, {mode:'work',targetId:'native'});
+  });
+});
+
 test('CLI rejects invalid inputs before network and prints safe JSON errors', async () => {
   const modulePath = './main.js'; const module = await import(modulePath).catch(() => undefined);
   assert.equal(typeof module?.runCli, 'function');
   await serverTest(async (baseUrl, requests) => {
     const stdout: string[] = []; const stderr: string[] = [];
     const options = { env: { ANYWHERE_URL: baseUrl, ANYWHERE_TOKEN: 'cli-private-token' }, stdout: (text: string) => stdout.push(text), stderr: (text: string) => stderr.push(text) };
-    for (const args of [ ['resources', 'create', '--data', 'private-secret malformed'], ['resources', 'update', 'source', '--revision', '0', '--data', '{}'], ['context', 'ack', '--project', 'project', '--consumer', 'native', '--through', '-1'], ['runs', 'submit', '--project', 'project', '--thread', 'thread', '--input', 'hello', '--mode', 'work'], ['token', 'create', '--subject', 'source', '--project', 'project', '--label', 'Native', '--unknown', 'private-secret'] ]) {
+    for (const args of [ ['resources', 'create', '--data', 'private-secret malformed'], ['resources', 'update', 'source', '--revision', '0', '--data', '{}'], ['context', 'ack', '--project', 'project', '--consumer', 'native', '--through', '-1'], ['runs', 'submit', '--project', 'project', '--thread', 'thread', '--input', 'hello', '--mode', 'attach'], ['token', 'create', '--subject', 'source', '--project', 'project', '--label', 'Native', '--unknown', 'private-secret'] ]) {
       assert.equal(await module.runCli(args, options), 1);
     }
     assert.equal(requests.length, 0); assert.equal(stdout.length, 0);

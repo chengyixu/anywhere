@@ -120,7 +120,10 @@ import Observation
     public func submit(mode: String, targetID: String?) async {
         guard !isSubmitting && !isUploading && !hasUnconfirmedSubmission else { return }
         guard !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { error = "Write a message first."; return }
-        guard ["discuss", "work", "attach"].contains(mode), mode == "discuss" || !(targetID ?? "").isEmpty else { error = "Choose a registered runtime target."; return }
+        guard ["discuss", "work", "attach"].contains(mode) else { error = "Choose Discuss, Work, or Attach."; return }
+        guard mode != "discuss" || targetID == nil else { error = "Discuss has no execution target."; return }
+        guard mode != "attach" || targetID != nil else { error = "Choose a registered native runtime target for Attach."; return }
+        guard targetID == nil || !(targetID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) else { error = "Choose Hosted Pi or a registered native runtime target."; return }
         guard draft.text.count <= 100_000 else { error = "This message exceeds the 100,000 character limit."; return }
         error = nil
         // Persist before crossing the network, including process death during the POST.
@@ -130,7 +133,7 @@ import Observation
         isSubmitting = true
         defer { isSubmitting = false }
         do {
-            let run = try await api.submit(RunInput(projectId: draft.projectId, threadId: draft.threadId, input: draft.text, requestId: draft.requestId, mode: mode, targetId: mode == "discuss" ? nil : targetID, attachmentIds: attachments.isEmpty ? nil : attachments.map(\.id)))
+            let run = try await api.submit(RunInput(projectId: draft.projectId, threadId: draft.threadId, input: draft.text, requestId: draft.requestId, mode: mode, targetId: targetID, attachmentIds: attachments.isEmpty ? nil : attachments.map(\.id)))
             guard run.requestId == draft.requestId && run.threadId == draft.threadId && run.projectId == draft.projectId else { throw APIClientError(status: 200, code: "INVALID_RESPONSE") }
             runs.removeAll { $0.id == run.id }
             runs.append(run)

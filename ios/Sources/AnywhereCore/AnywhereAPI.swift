@@ -13,8 +13,8 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendab
 
 public final class URLSessionTransport: HTTPTransport, Sendable {
     private let session: URLSession
-    public init() {
-        let config = URLSessionConfiguration.ephemeral
+    public convenience init() { self.init(configuration: .ephemeral) }
+    init(configuration config: URLSessionConfiguration) {
         config.urlCache = nil
         config.httpCookieStorage = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -95,6 +95,42 @@ public struct AnywhereAPI: Sendable {
     }
     public func bindSocial(_ input: SocialBindingInput) async throws -> Resource {
         try await request(Resource.self, path: ["socials", "bindings"], method: "POST", body: encode(input))
+    }
+    public func socialStatus(id: String) async throws -> SocialStatus {
+        try await request(SocialStatus.self, path: ["socials", id, "status"])
+    }
+    public func reconnectSocial(id: String) async throws -> SocialStatus {
+        try await request(SocialStatus.self, path: ["socials", id, "reconnect"], method: "POST")
+    }
+    public func beginWeChat(id: String) async throws -> WeChatLogin {
+        try await request(WeChatLogin.self, path: ["socials", id, "wechat", "login"], method: "POST")
+    }
+    public func pollWeChat(id: String, input: WeChatPoll) async throws -> WeChatLogin {
+        try await request(WeChatLogin.self, path: ["socials", id, "wechat", "poll"], method: "POST", body: encode(input))
+    }
+    public func saveTelegramCredential(id: String, input: TelegramCredentialInput) async throws -> Resource {
+        try await request(Resource.self, path: ["socials", id, "telegram", "credential"], method: "POST", body: encode(input))
+    }
+    public func cancelWeChat(id: String, loginId: String) async throws {
+        _ = try await request(Ok.self, path: ["socials", id, "wechat", "cancel"], method: "POST", body: encode(WeChatPoll(loginId: loginId)))
+    }
+    public func openTerminal(_ input: TerminalOpenInput) async throws -> TerminalSession {
+        try await request(TerminalSession.self, path: ["terminals"], method: "POST", body: encode(input))
+    }
+    public func terminalPage(id: String, after: Int = 0) async throws -> TerminalPage {
+        try await request(TerminalPage.self, path: ["terminals", id], query: [URLQueryItem(name: "after", value: String(after))])
+    }
+    public func terminalInput(id: String, input: TerminalInput) async throws -> TerminalSession {
+        try await request(TerminalSession.self, path: ["terminals", id, "input"], method: "POST", body: encode(input))
+    }
+    public func closeTerminal(id: String) async throws -> TerminalSession {
+        try await request(TerminalSession.self, path: ["terminals", id, "close"], method: "POST")
+    }
+    public func issueToken(_ input: TokenInput) async throws -> TokenResponse {
+        try await request(TokenResponse.self, path: ["tokens"], method: "POST", body: encode(input))
+    }
+    public func revokeToken(id: String) async throws {
+        _ = try await request(Ok.self, path: ["tokens", id], method: "DELETE")
     }
     public func search(_ input: SearchQuery) async throws -> SearchResult {
         try await request(SearchResult.self, path: ["context", "search"], method: "POST", body: encode(input))

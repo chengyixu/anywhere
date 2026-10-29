@@ -56,15 +56,23 @@ export function normalizeMagpieTranscript(raw:unknown,binding:SessionBinding,met
     // Native files are not the central evidence path, even if IDs happen to collide.
     if (transcript.source !== 'gateway') throw new AppError('archive_source_unavailable', 'Session has no supported gateway transcript evidence', 503);
     const observedAt = new Date().toISOString();
-    let prefix = createHash('sha256').update(JSON.stringify([binding.ownerId, binding.sourceId, binding.agent, binding.gatewaySessionId])).digest('hex');
-    return transcript.parts.map((part, ordinal) => {
-      prefix = createHash('sha256').update(JSON.stringify([prefix, ordinal, part])).digest('hex');
+    const scope = [binding.ownerId, binding.sourceId, binding.agent, binding.gatewaySessionId];
+    const occurrences = new Map<string,number>();
+    // v2 creates one new identity set on first read; existing prefix-derived records remain retained.
+    // Count identical parts only: unrelated prefix edits or rolling must not rename retained evidence.
+    return transcript.parts.map(part => {
+      const content = createHash('sha256').update(JSON.stringify([...scope, part])).digest('hex');
+      const ordinal = occurrences.get(content) ?? 0;
+      occurrences.set(content,ordinal+1);
+      // This is a snapshot occurrence slot, not an original event ID. Rolling identical parts can
+      // shift/reuse slots. Array order retains snapshot order without unstable position metadata.
       return ArchiveExchangeSchema.parse({
-        archiveId: `magpie-snapshot:${prefix}`, agent: binding.agent, sessionId: binding.gatewaySessionId,
+        archiveId: `magpie-snapshot-v2:${content}:${ordinal}`, agent: binding.agent, sessionId: binding.gatewaySessionId,
         occurredAt: observedAt, input: part.role === 'assistant' ? [] : [part], output: part.role === 'assistant' ? [part] : [],
         cut: transcript.cut || (part.cut ?? 0) > 0,
         metadata: { source: transcript.source, captured: transcript.captured ?? null, completeness: 'bounded_snapshot',
-          timestampKind: 'observed', timestampSource: 'reader_observation', observedAt, occurrenceTime: 'unknown', retention: 'bounded', ordinal, identityKind: 'derived_snapshot_prefix',
+          timestampKind: 'observed', timestampSource: 'reader_observation', observedAt, occurrenceTime: 'unknown', retention: 'bounded', ordinal, identityKind: 'derived_snapshot_part_content',
+          ordinalKind: 'identical_part_occurrence_in_snapshot', eventIdentity: 'unknown', repeatedPartIdentity: 'ambiguous_across_snapshots',
           retainedEvidence: true, upstreamRetention: 'rolling', nativeSessionId: binding.nativeSessionId,...metadata },
       });
     });

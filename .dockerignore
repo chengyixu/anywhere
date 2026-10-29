@@ -1,4 +1,6 @@
 .git
+._*
+**/._*
 node_modules
 dist
 web/dist

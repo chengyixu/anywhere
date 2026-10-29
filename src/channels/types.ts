@@ -26,6 +26,8 @@ export interface ChannelSecretStore {
   savePeerToken(accountKey: string, peerId: string, token: string): Promise<void>;
   saveWeixinAccount(credentialRef: string, account: WeixinAccount): Promise<void>;
 }
+export interface SocialMediaContext { route: SocialRoute; eventId: string; messageId: string; }
+export type SocialMediaResult = string | { text?: string; attachmentIds: string[] };
 export interface ChannelDependencies {
   state: ChannelStateStore;
   secrets: ChannelSecretStore;
@@ -33,11 +35,11 @@ export interface ChannelDependencies {
    * Admission must repeat this check in the durable transaction. */
   authorize(route: SocialRoute): Promise<boolean>;
   admit(input: SocialInput): Promise<SocialAdmission>;
-  /** Optional real extraction/retention boundaries. Returned text is input to
-   * the canonical SocialInput; retaining attachment references needs its owner. */
+  /** Original media is retained privately under the current conversation grant.
+   * Legacy text-only hooks remain valid; structured results join canonical runs. */
   media?: {
-    telegram?(update: Update, api: Api, signal: AbortSignal): Promise<string>;
-    weixin?(message: WeixinMessage, signal: AbortSignal): Promise<string>;
+    telegram?(update: Update, api: Api, signal: AbortSignal, context: SocialMediaContext): Promise<SocialMediaResult>;
+    weixin?(message: WeixinMessage, signal: AbortSignal, context: SocialMediaContext): Promise<SocialMediaResult>;
   };
 }
 export interface ConnectionConfig { connectionId: string; credentialRef: string; enabled: boolean; outboundEnabled?: boolean; }

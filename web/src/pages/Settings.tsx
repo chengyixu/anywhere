@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   ResourceInputSchema,
+  SocialExecutionSchema,
+  type SocialExecution,
   type ArchiveSyncResult,
   type Health,
   type Principal,
@@ -40,6 +42,62 @@ const resourceHelp: Record<ResourceKind, string> = {
   deployment:
     'Deployment metadata. These records do not change or migrate the active core.',
 };
+function socialWorkTargets(resources: Resource[], projectId: string): Resource[] {
+  const byId = new Map(resources.map(value => [value.id, value]));
+  const project = byId.get(projectId);
+  function available(resource: Resource): boolean {
+    const seen = new Set<string>();
+    let current: Resource | undefined = resource;
+    while (current) {
+      if (seen.has(current.id) || !current.enabled || current.config.removed === true || current.ownerId !== project?.ownerId) return false;
+      seen.add(current.id);
+      if (current.parentId && !byId.has(current.parentId)) return false;
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+    return true;
+  }
+  if (project?.kind !== 'project' || !available(project)) return [];
+  return resources.filter(target => {
+    if (!['source', 'workspace'].includes(target.kind) || !available(target) || typeof target.config.nativeTargetId !== 'string' || !target.config.nativeTargetId.trim() || target.config.nativeTargetId.length > 256) return false;
+    if (target.kind === 'workspace' ? target.parentId !== projectId : target.config.projectId !== projectId) return false;
+    if (target.kind === 'workspace' && target.capabilities.length > 0 && !target.capabilities.includes('runtime.prompt')) return false;
+    const source = target.kind === 'source' ? target : byId.get(String(target.config.sourceId));
+    if (source?.kind !== 'source' || !available(source) || !source.capabilities.includes('runtime.prompt')) return false;
+    if (typeof source.config.projectId === 'string' && source.config.projectId !== projectId) return false;
+    const parent = source.parentId ? byId.get(source.parentId) : undefined;
+    return parent?.kind !== 'project' || parent.id === projectId;
+  });
+}
+function SocialExecutionFields({ execution, targets, disabled, onChange }: {
+  execution: unknown;
+  targets: Resource[];
+  disabled?: boolean;
+  onChange: (value: Partial<SocialExecution>) => void;
+}) {
+  const parsed = SocialExecutionSchema.safeParse(execution ?? {});
+  const draft = execution && typeof execution === 'object' ? execution as Record<string, unknown> : {};
+  const mode = parsed.success ? parsed.data.mode : draft.mode;
+  const targetId = typeof draft.targetId === 'string' ? draft.targetId : '';
+  return (
+    <div className="route-fields">
+      <Field label="Execution mode" help="Discuss answers using memory fetched from the core. Work executes using the same memory on hosted Pi by default.">
+        <select value={typeof mode === 'string' ? mode : ''} disabled={disabled} onChange={event => onChange({ mode: SocialExecutionSchema.shape.mode.parse(event.target.value) })}>
+          <option value="discuss">Discuss</option>
+          <option value="work">Work</option>
+        </select>
+      </Field>
+      {mode === 'work' && (
+        <Field label="Native agent target" help="Hosted Pi runs in the cloud. Optionally choose a native agent while its connector is online.">
+          <select disabled={disabled} value={targetId} onChange={event => onChange({ mode: 'work', ...(event.target.value ? { targetId: event.target.value } : {}) })}>
+            <option value="">Hosted Pi (cloud default)</option>
+            {targetId && !targets.some(target => target.id === targetId) && <option value={targetId} disabled>Selected native target unavailable</option>}
+            {targets.map(target => <option key={target.id} value={target.id}>{target.name} ({target.kind})</option>)}
+          </select>
+        </Field>
+      )}
+    </div>
+  );
+}
 export function ResourceEditor({
   api,
   kind,
@@ -85,6 +143,10 @@ export function ResourceEditor({
       setConfig(JSON.stringify(next, null, 2));
     }
   }
+  const socialBinding = kind === 'social' && resource?.config.connectionId !== undefined;
+  const workTargets = socialWorkTargets(resources, parent);
+  const execution = SocialExecutionSchema.safeParse(editableConfig?.execution ?? {});
+  const executionUnavailable = socialBinding && (!execution.success || (execution.data.mode === 'work' && execution.data.targetId !== undefined && !workTargets.some(target => target.id === execution.data.targetId)));
   const parents = resources.filter(
     (value) =>
       value.enabled &&
@@ -113,12 +175,15 @@ export function ResourceEditor({
         name,
         enabled,
         ...(parent ? { parentId: parent } : {}),
-        config: parsed,
+        config: socialBinding
+          ? { ...parsed, execution: SocialExecutionSchema.parse((parsed as Record<string, unknown>).execution ?? {}) }
+          : parsed,
         capabilities: capabilities
           .split(',')
           .map((value) => value.trim())
           .filter(Boolean),
       });
+      if (executionUnavailable) throw new Error('Choose Hosted Pi or an available native agent for this project.');
       if (
         resource?.config.connectionId === undefined &&
         kind === 'social' &&
@@ -199,6 +264,16 @@ export function ResourceEditor({
       </label>
       {!simple && (
         <>
+          {socialBinding && (
+            <SocialExecutionFields
+              execution={editableConfig?.execution}
+              targets={workTargets}
+              disabled={!editableConfig}
+              onChange={value => {
+                if (editableConfig) setConfig(JSON.stringify({ ...editableConfig, execution: value }, null, 2));
+              }}
+            />
+          )}
           {(kind === 'source' || kind === 'workspace') && (
             <div className="route-fields">
               <h3>Native runtime route</h3>
@@ -314,7 +389,7 @@ export function ResourceEditor({
         >
           Cancel
         </button>
-        <button className="primary" disabled={busy}>
+        <button className="primary" disabled={busy || executionUnavailable}>
           {busy ? 'Saving…' : `Save ${kind}`}
         </button>
       </div>
@@ -447,7 +522,7 @@ function ResourceList({
               </div>
               {principal.admin && (
                 <div className="resource-actions">
-                  {kind==='social'&&value.config.connectionId===undefined&&<SocialConnection api={api} resource={value}/>}
+                  {kind==='social'&&value.config.connectionId===undefined&&<SocialConnection api={api} resource={value} onSaved={onSaved}/>}
                   <button
                     className="quiet"
                     aria-label={`Edit ${value.name}`}
@@ -766,6 +841,10 @@ function SocialRouting({
   const [chatId, setChatId] = useState('');
   const [topicId, setTopicId] = useState('');
   const [topicKind, setTopicKind] = useState('');
+  const [execution, setExecution] = useState<Partial<SocialExecution>>(() => SocialExecutionSchema.parse({}));
+  const workTargets = socialWorkTargets(resources, projectId);
+  const parsedExecution = SocialExecutionSchema.safeParse(execution);
+  const executionUnavailable = !parsedExecution.success || (parsedExecution.data.mode === 'work' && parsedExecution.data.targetId !== undefined && !workTargets.some(target => target.id === parsedExecution.data.targetId));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -781,6 +860,7 @@ function SocialRouting({
     setNotice('');
     setBusy(true);
     try {
+      if (executionUnavailable) throw new Error('Choose Hosted Pi or an available native agent for this project.');
       const value = await api.bindSocial({
         connectionId,
         senderId: senderId.trim(),
@@ -789,6 +869,7 @@ function SocialRouting({
         ...(topicKind.trim() ? { topicKind: topicKind.trim() } : {}),
         projectId,
         threadId,
+        execution: SocialExecutionSchema.parse(execution),
       });
       onSaved(value);
       setNotice('Conversation bound to the selected project and thread.');
@@ -861,6 +942,7 @@ function SocialRouting({
           {resources.find((value) => value.id === threadId)?.name ??
             'Select a thread'}
         </p>
+        <SocialExecutionFields execution={execution} targets={workTargets} onChange={setExecution} />
         {error && <Notice error>{error}</Notice>}
         {notice && <Notice>{notice}</Notice>}
         <button
@@ -871,7 +953,8 @@ function SocialRouting({
             !threadId ||
             !connectionId ||
             !senderId.trim() ||
-            !chatId.trim()
+            !chatId.trim() ||
+            executionUnavailable
           }
         >
           Bind conversation

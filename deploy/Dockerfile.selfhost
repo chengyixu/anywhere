@@ -1,0 +1,51 @@
+ARG NODE_IMAGE
+FROM ${NODE_IMAGE} AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY . .
+RUN npm run build && npm prune --omit=dev --ignore-scripts
+
+FROM ${NODE_IMAGE} AS whisper-build
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends cmake build-essential curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+# whisper.cpp v1.8.4; pin both the source commit and downloaded archive content.
+RUN mkdir -p /tmp/whisper-src /out \
+    && curl --fail --location --proto '=https' --tlsv1.2 \
+        https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/9386f239401074690479731c1e41683fbbeac557 \
+        --output /tmp/whisper.tar.gz \
+    && printf '%s  %s\n' '0cc49e22729edd3cd2e7727522b456f459e1860fe65e975b39ce1a194857f9d5' /tmp/whisper.tar.gz | sha256sum --check --strict \
+    && tar -xzf /tmp/whisper.tar.gz --directory /tmp/whisper-src --strip-components=1 \
+    && cmake -S /tmp/whisper-src -B /tmp/whisper-build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_SHARED_LIBS=OFF \
+        -DGGML_CPU=ON \
+        -DGGML_NATIVE=OFF \
+        -DGGML_CUDA=OFF \
+        -DGGML_BACKEND_DL=OFF \
+        -DGGML_BLAS=OFF \
+        -DGGML_OPENMP=ON \
+        -DWHISPER_BUILD_TESTS=OFF \
+        -DWHISPER_BUILD_EXAMPLES=ON \
+        -DWHISPER_CURL=OFF \
+        -DWHISPER_FFMPEG=OFF \
+    && cmake --build /tmp/whisper-build --target whisper-cli --parallel 2 \
+    && install -m 0755 /tmp/whisper-build/bin/whisper-cli /out/whisper-cli
+
+FROM ${NODE_IMAGE}
+ENV NODE_ENV=production
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim tesseract-ocr-chi-tra ffmpeg libgomp1 libstdc++6 ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=whisper-build /out/whisper-cli /usr/local/bin/whisper-cli
+RUN /usr/local/bin/whisper-cli --help >/dev/null 2>&1 \
+    && /usr/bin/ffmpeg -version >/dev/null \
+    && /usr/bin/ffprobe -version >/dev/null
+WORKDIR /app
+COPY --from=build /app/node_modules ./node_modules
+COPY package.json package-lock.json ./
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/web/dist ./web/dist
+COPY --from=build /app/contracts ./contracts
+RUN mkdir -p /app/state && chown node:node /app/state
+USER node
+CMD ["node", "dist/interfaces/server.js"]

@@ -26,6 +26,7 @@ export function channelConfigFromResource(resource: Resource): ChannelConfig {
  * transactional intake, model execution and durable outbound delivery records. */
 export class ChannelManager {
   private channels = new Map<string, { config: ChannelConfig; transport: ChannelTransport }>();
+  private unavailable = new Map<string, ChannelStatus>();
   private operation: Promise<unknown> = Promise.resolve();
   constructor(private readonly deps: ChannelDependencies, private readonly options: ChannelManagerOptions = {}) {
     if (!deps.state || !deps.secrets || typeof deps.authorize !== 'function' || typeof deps.admit !== 'function') throw new ChannelError('INVALID_DEPENDENCIES', 'Durable state, protected secrets, authorization and admission are required');
@@ -43,6 +44,7 @@ export class ChannelManager {
     if (previous) await previous.transport.stop();
     const transport = normalized.platform === 'telegram' ? new TelegramTransport(normalized, this.deps, this.options.telegram) : normalized.platform === 'wechat' ? new WeixinTransport(normalized, this.deps, this.options.weixin) : undefined;
     if (!transport) throw new ChannelError('INVALID_CONFIG', 'Unsupported social platform');
+    this.unavailable.delete(normalized.connectionId);
     this.channels.set(normalized.connectionId, { config: normalized, transport });
     await transport.start(start); return transport.status();
   }
@@ -55,35 +57,52 @@ export class ChannelManager {
       const connections = resources.filter(resource => resource.kind === 'social' && resource.config.connectionId === undefined);
       if (new Set(connections.map(resource => resource.id)).size !== connections.length) throw new ChannelError('INVALID_CONFIG', 'Duplicate social connection');
       const wanted = new Map(connections.map(resource => [resource.id, resource]));
-      // Disable/removal must take effect even if the rest of the edited config
-      // is incomplete and cannot create a replacement transport.
       for (const [id, channel] of this.channels) {
-        const resource = wanted.get(id);
-        if (!resource) { await channel.transport.stop(); this.channels.delete(id); }
-        else if (!resource.enabled || resource.config.removed === true) { await channel.transport.stop(); channel.config.enabled = false; }
+        if (!wanted.has(id)) { await channel.transport.stop(); this.channels.delete(id); }
       }
-      const configs = connections.map(channelConfigFromResource);
-      for (const config of configs) {
+      for (const id of this.unavailable.keys()) if (!wanted.has(id)) this.unavailable.delete(id);
+      for (const resource of connections) {
+        // Unpaired disabled accounts need no credentials or complete account config.
+        if (!resource.enabled || resource.config.removed === true) {
+          await this.unavailableOne(resource, 'disabled'); continue;
+        }
+        let config: ChannelConfig;
+        try { config = channelConfigFromResource(resource); }
+        catch { await this.unavailableOne(resource, 'degraded'); continue; }
         const prior = this.channels.get(config.connectionId);
         if (prior && JSON.stringify(prior.config) === JSON.stringify(config)) {
           const state = prior.transport.status().state;
           if (prior.transport.isActive() || state === 'connecting' || state === 'reconnect_required') continue;
         }
-        if (prior && !config.enabled && !prior.config.enabled) continue;
         try { await this.configureOne(config, start); }
         catch { /* Transport retains a safe status; independent connections proceed. */ }
       }
       return this.status();
     });
   }
+  private async unavailableOne(resource: Resource, state: 'disabled' | 'degraded'): Promise<void> {
+    const prior = this.channels.get(resource.id);
+    const previousStatus = prior?.transport.status() ?? this.unavailable.get(resource.id);
+    if (prior) { await prior.transport.stop(); this.channels.delete(resource.id); }
+    const platform = resource.config.platform === 'telegram' || resource.config.platform === 'wechat' ? resource.config.platform : previousStatus?.platform;
+    // Unknown platforms cannot be represented by the canonical social status.
+    if (!platform) { this.unavailable.delete(resource.id); return; }
+    this.unavailable.set(resource.id, { connectionId: resource.id, platform, state, capabilities: [], ...(state === 'degraded' ? { code: 'INVALID_CONFIG' } : {}) });
+  }
   disable(connectionId: string): Promise<void> {
-    return this.serialize(async () => { const channel = this.channels.get(connectionId); if (channel) { await channel.transport.stop(); channel.config.enabled = false; } });
+    return this.serialize(async () => {
+      const channel = this.channels.get(connectionId); if (channel) { await channel.transport.stop(); channel.config.enabled = false; }
+      const status = this.unavailable.get(connectionId); if (status) { status.state = 'disabled'; delete status.code; }
+    });
   }
   remove(connectionId: string): Promise<void> {
-    return this.serialize(async () => { const channel = this.channels.get(connectionId); if (channel) await channel.transport.stop(); this.channels.delete(connectionId); });
+    return this.serialize(async () => { const channel = this.channels.get(connectionId); if (channel) await channel.transport.stop(); this.channels.delete(connectionId); this.unavailable.delete(connectionId); });
   }
-  stop(): Promise<void> { return this.serialize(async () => { await Promise.all([...this.channels.values()].map(channel => channel.transport.stop())); }); }
-  status(): ChannelStatus[] { return [...this.channels.values()].map(channel => channel.transport.status()); }
+  stop(): Promise<void> { return this.serialize(async () => {
+    await Promise.all([...this.channels.values()].map(channel => channel.transport.stop()));
+    for (const status of this.unavailable.values()) { status.state = 'disabled'; delete status.code; }
+  }); }
+  status(): ChannelStatus[] { return [...this.channels.values()].map(channel => channel.transport.status()).concat([...this.unavailable.values()].map(status => ({ ...status, capabilities: [...status.capabilities] }))); }
   async pollOnce(connectionId: string): Promise<PollResult> {
     const channel = this.channels.get(connectionId);
     if (!channel) throw new ChannelError('CHANNEL_DISABLED', 'Channel unavailable');

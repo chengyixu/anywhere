@@ -6,17 +6,19 @@ import { streamSSE } from 'hono/streaming';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { CursorAckSchema, IdSchema, ResourceInputSchema, ResourceKindSchema, ResourceUpdateSchema, RunInputSchema, RuntimeResultSchema, SearchQuerySchema, SessionBindingInputSchema, SocialBindingInputSchema, TokenInputSchema, type Principal } from '../contracts/index.js';
+import { NativeHistoryAdoptInputSchema, HistoryAdoptInputSchema, CursorAckSchema, IdSchema, ResourceInputSchema, ResourceKindSchema, ResourceUpdateSchema, RunInputSchema, RuntimeResultSchema, SearchQuerySchema, SessionBindingInputSchema, SocialBindingInputSchema, TokenInputSchema, type Principal } from '../contracts/index.js';
 import { AppError, type Store } from '../domain/ports.js';
 import type { AnywhereService } from '../application/service.js';
 import type { SocialControl } from './social-control.js';
 import {WeChatPollSchema} from '../contracts/index.js';
 import {ownerContract,simulateOwner,SimulationInputSchema} from './simulation.js';
 import type {AttachmentStore} from '../infrastructure/attachments/index.js';
-import {AttachmentInputSchema} from '../contracts/index.js';
+import {AttachmentInputSchema,TelegramCredentialInputSchema} from '../contracts/index.js';
+import type {TerminalBroker} from '../application/terminals.js';
+import {registerTerminalRoutes} from './terminals.js';
 
-export type ApiService = Pick<AnywhereService, 'health' | 'syncArchive' | 'search' | 'createRun' | 'cancelRun'>;
-export interface AppOptions { store: Store; service: ApiService; corsOrigins?: string[]; webRoot?: string; ssePollMs?: number; attachments?:AttachmentStore; socialControl?:SocialControl; telegramWebhook?:(connectionId:string,secret:string|undefined,update:unknown)=>Promise<{status:number;code?:string}>; }
+export type ApiService = Pick<AnywhereService, 'health' | 'syncArchive' | 'search' | 'createRun' | 'cancelRun' | 'embeddingStatus' | 'reindex' | 'historyInventory' | 'adoptHistory' | 'adoptNativeHistory'>;
+export interface AppOptions { store: Store; service: ApiService; corsOrigins?: string[]; webRoot?: string; ssePollMs?: number; terminals?:TerminalBroker; attachments?:AttachmentStore; socialControl?:SocialControl; telegramWebhook?:(connectionId:string,secret:string|undefined,update:unknown)=>Promise<{status:number;code?:string}>; }
 type Env = { Variables: { principal: Principal; tokenHash: string } };
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 const terminal = new Set(['completed', 'failed', 'cancelled', 'unknown']);
@@ -61,7 +63,7 @@ export function createApp(options: AppOptions) {
   app.get('/api/me', c => c.json(c.get('principal')));
   app.get('/api/simulation/contract',c=>{requireAdmin(c.get('principal'));return c.json(ownerContract());});
   app.post('/api/simulation/execute',async c=>{requireAdmin(c.get('principal'));return c.json(simulateOwner(await body(c,SimulationInputSchema)));});
-  app.post('/api/attachments',async c=>{if(!options.attachments)throw new AppError('ATTACHMENTS_UNCONFIGURED','Private file storage is not configured',503);const form=await c.req.formData();const file=form.get('file');if(!(file instanceof File))throw new AppError('INVALID_ATTACHMENT','A file is required');const input=AttachmentInputSchema.parse({projectId:form.get('projectId'),threadId:form.get('threadId'),name:file.name,mimeType:file.type||'text/plain'});const result=await options.attachments.create(c.get('principal'),input,Buffer.from(await file.arrayBuffer()));return c.json(result,201);});
+  app.post('/api/attachments',async c=>{if(!options.attachments)throw new AppError('ATTACHMENTS_UNCONFIGURED','Private file storage is not configured',503);const form=await c.req.formData();const file=form.get('file');if(!(file instanceof File))throw new AppError('INVALID_ATTACHMENT','A file is required');const input=AttachmentInputSchema.parse({projectId:form.get('projectId'),threadId:form.get('threadId'),name:file.name,mimeType:file.type||'text/plain'});const result=await options.attachments.create(c.get('principal'),input,Buffer.from(await file.arrayBuffer()),{signal:c.req.raw.signal,authorize:async()=>{const live=await store.authenticate(c.get('tokenHash'));if(!live)throw new AppError('UNAUTHORIZED','Token is no longer authorized',401);return live;}});return c.json(result,201);});
   app.get('/api/attachments/:id',async c=>{if(!options.attachments)throw new AppError('ATTACHMENTS_UNCONFIGURED','Private file storage is not configured',503);return c.json(await options.attachments.metadata(c.get('principal'),id(c)));});
   app.get('/api/attachments/:id/file',async c=>{if(!options.attachments)throw new AppError('ATTACHMENTS_UNCONFIGURED','Private file storage is not configured',503);const file=await options.attachments.read(c.get('principal'),id(c));c.header('Content-Type','application/octet-stream');c.header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.metadata.name)}`);c.header('X-Content-Type-Options','nosniff');return c.body(file.bytes);});
   app.get('/api/resources', async c => c.json(await store.listResources(c.get('principal'), c.req.query('kind') === undefined ? undefined : ResourceKindSchema.parse(c.req.query('kind')))));
@@ -71,8 +73,13 @@ export function createApp(options: AppOptions) {
   app.delete('/api/resources/:id', async c => { await store.removeResource(c.get('principal'), id(c)); return c.json({ ok: true }); });
   app.get('/api/bindings', async c => c.json(await store.listBindings(c.get('principal'))));
   app.post('/api/bindings', async c => c.json(await store.createBinding(c.get('principal'), await body(c, SessionBindingInputSchema)), 201));
+  app.get('/api/history', async c => { requireAdmin(c.get('principal')); c.header('Cache-Control', 'no-store'); return c.json(await service.historyInventory(c.get('principal'))); });
+  app.post('/api/history/adopt', async c => { requireAdmin(c.get('principal')); c.header('Cache-Control', 'no-store'); return c.json(await service.adoptHistory(c.get('principal'), await body(c, HistoryAdoptInputSchema))); });
+  app.post('/api/sources/:id/history/adopt', async c => { c.header('Cache-Control', 'no-store'); return c.json(await service.adoptNativeHistory(c.get('principal'), id(c), await body(c, NativeHistoryAdoptInputSchema))); });
   app.post('/api/archive/sync', async c => { requireAdmin(c.get('principal')); return c.json(await service.syncArchive(c.get('principal'))); });
   app.post('/api/context/search', async c => c.json(await service.search(c.get('principal'), await body(c, SearchQuerySchema))));
+  app.get('/api/context/index/status',async c=>c.json(await service.embeddingStatus(c.get('principal'),IdSchema.parse(c.req.query('projectId')))));
+  app.post('/api/context/index/rebuild',async c=>{const input=await body(c,z.object({projectId:IdSchema}));return c.json(await service.reindex(c.get('principal'),input.projectId));});
   app.get('/api/context/catchup', async c => {
     const principal = c.get('principal'), projectId = IdSchema.parse(c.req.query('projectId')), consumer = IdSchema.parse(c.req.query('consumer'));
     const limit = integerQuery(c.req.query('limit'), 30, 1, 100);
@@ -80,7 +87,7 @@ export function createApp(options: AppOptions) {
   });
   app.get('/api/context/:id', async c => c.json(await store.fetchContext(c.get('principal'), id(c), integerQuery(c.req.query('neighbors'), 2, 0, 20))));
   app.post('/api/context/ack', async c => { const input = await body(c, CursorAckSchema); return c.json({ cursor: await store.ackCursor(c.get('principal'), input.consumer, input.projectId, input.through) }); });
-  app.get('/api/runs', async c => c.json(await store.listRuns(c.get('principal'), c.req.query('threadId') === undefined ? undefined : IdSchema.parse(c.req.query('threadId')))));
+  app.get('/api/runs', async c => c.json(await store.listRuns(c.get('principal'), IdSchema.optional().parse(c.req.query('threadId')), IdSchema.optional().parse(c.req.query('requestId')))));
   app.post('/api/runs', async c => c.json(await service.createRun(c.get('principal'), await body(c, RunInputSchema)), 202));
   app.get('/api/runs/:id', async c => c.json(await store.getRun(c.get('principal'), id(c))));
   app.post('/api/runs/:id/cancel', async c => c.json(await service.cancelRun(c.get('principal'), id(c))));
@@ -109,7 +116,10 @@ export function createApp(options: AppOptions) {
   app.get('/api/socials/:id/status',async c=>c.json(await social().status(c.get('principal'),id(c))));
   app.post('/api/socials/:id/reconnect',async c=>c.json(await social().reconnect(c.get('principal'),id(c))));
   app.post('/api/socials/:id/wechat/login',async c=>{c.header('Cache-Control','no-store');return c.json(await social().begin(c.get('principal'),id(c)));});
+  app.post('/api/socials/:id/telegram/credential',async c=>{c.header('Cache-Control','no-store');const input=await body(c,TelegramCredentialInputSchema);return c.json(await social().credential(c.get('principal'),id(c),input.token));});
+  app.post('/api/socials/:id/wechat/cancel',async c=>{const input=await body(c,z.object({loginId:IdSchema}));await social().cancel(c.get('principal'),id(c),input.loginId);return c.json({ok:true});});
   app.post('/api/socials/:id/wechat/poll',async c=>{const input=await body(c,WeChatPollSchema);c.header('Cache-Control','no-store');return c.json(await social().poll(c.get('principal'),id(c),input.loginId,input.verifyCode));});
+  if(options.terminals)registerTerminalRoutes(app,options.terminals);
   app.post('/api/runtime/:sourceId/claim', async c => c.json(await store.claimRuntime(c.get('principal'), id(c, 'sourceId'))));
   app.post('/api/runtime/:sourceId/tasks/:taskId/complete', async c => c.json(await store.completeRuntime(c.get('principal'), id(c, 'sourceId'), id(c, 'taskId'), await body(c, RuntimeResultSchema))));
   app.post('/api/tokens', async c => {

@@ -15,6 +15,7 @@ ios/*.xcworkspace/
 playwright-report/
 test-results/
 __pycache__/
+.venv/
 *.pyc
 ios/.verify-derivedData/
 ios/.verification.log

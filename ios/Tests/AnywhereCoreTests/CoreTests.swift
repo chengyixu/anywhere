@@ -32,6 +32,23 @@ import Testing
     #expect(try ConfigurationEditor.parse("{\"credentialRef\":\"BOT_TOKEN_ENV\"}")["credentialRef"] == .string("BOT_TOKEN_ENV"))
 }
 
+@Test func importedEvidenceDoesNotPresentAnUnknownOriginalTimeAsOccurrenceTime() throws {
+    var item = try ContractFixtures.load().decode(ContextItem.self, key: "ContextItem")
+    #expect(item.timeLabel == "Occurred")
+    item.metadata["occurrenceTime"] = .string("unknown")
+    #expect(item.timeLabel == "Imported / observed")
+    #expect(item.displayTime.contains("original time unknown"))
+    #expect(item.displayTime.contains(item.occurredAt))
+}
+
+@Test func nestedBotCredentialsCannotBeSavedAsResourceConfiguration() {
+    for field in ["bot_token", "botCredential", "botCredentials", "tokenValue", "clientSecret", "credential", "credentials", "password"] {
+        #expect(throws: ConfigError.self) { try ConfigurationEditor.parse("{\"nested\":[{\"\(field)\":\"secret\"}]}") }
+    }
+    #expect(throws: ConfigError.self) { try ConfigurationEditor.parse("{\"credentialRef\":\"123456789:AbCdEf\"}") }
+    #expect(throws: ConfigError.self) { try ConfigurationEditor.parse("{\"url\":\"https://api.telegram.org/bot123456789:AbCdEf/sendMessage\"}") }
+}
+
 @Test func unsignedKeychainFailureExplainsEntitlementRequirement() {
     #expect(SecureStoreError(status: -34018).localizedDescription.contains("signature"))
     #expect(!SecureStoreError(status: -34018).localizedDescription.contains("Unlock"))

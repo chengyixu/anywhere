@@ -13,21 +13,24 @@ export interface CliOptions {
   signal?: AbortSignal;
 }
 const help = {
-  commands: ['status', 'resources list|get|create|update|delete', 'enroll', 'bind', 'bindings list', 'context search|fetch|catchup|ack|status', 'runs submit|get|list|cancel', 'archive sync', 'token create|revoke', 'socials bind', 'mcp', 'connector'],
+  commands: ['status', 'resources list|get|create|update|delete', 'enroll', 'bind', 'bindings list', 'context search|fetch|catchup|ack|status', 'runs submit|get|list|cancel', 'archive sync', 'history list|adopt', 'token create|revoke', 'socials bind', 'mcp', 'connector', 'terminal-connector'],
   usage: [
     'resources create --data <ResourceInput JSON> | --file <path>',
     'resources update <id> --revision <n> --data <ResourcePatch JSON>',
     'enroll --name <name> [--parent <device>] [--data <source settings JSON>]',
     'bind --source <source-id> --project <project-id> --thread <thread-id> --agent <agent> --native-session <id>',
+    'history list',
+    'history adopt --source <source-id> --project <project-id> --thread <thread-id> --agent <agent> --session <existing-gateway-session-id>',
     'context search <query> [--project <id>] [--mode lexical|semantic|hybrid] [--limit <n>]',
     'context fetch <id> [--neighbors <n>]',
     'context catchup|status --project <id> --consumer <session-id>',
     'context ack --project <id> --consumer <session-id> --through <cursor>',
     'runs submit --project <id> --thread <id> --input <text> [--request-id <stable-id>] [--mode discuss|work|attach] [--target <workspace-or-source-resource-id>]',
     'token create --subject <source-id> --project <id> [--project <id> ...] --label <name>',
-    'socials bind --connection <id> --sender <id> --chat <id> --project <id> --thread <id> [--topic <id>] [--topic-kind <kind>]',
+    'socials bind --connection <id> --sender <id> --chat <id> --project <id> --thread <id> [--topic <id>] [--topic-kind <kind>] [--mode discuss|work] [--target <id>]',
     'mcp --project <id> --consumer <session-id>',
     'connector --connector-config <protected-file> [--once] [--poll-ms <n>]',
+    'terminal-connector --connector-config <protected-file> [--once] [--poll-ms <n>]',
   ],
   configuration: 'ANYWHERE_URL + ANYWHERE_TOKEN, or --config <private per-user JSON file>; source token subjectId must be its source resource ID. All outputs are JSON. --json is accepted explicitly. Catchup/status never acknowledge context.',
 };
@@ -64,7 +67,7 @@ export async function runCli(argv: string[] = process.argv.slice(2), options: Cl
   try {
     if (!argv.length || argv[0] === '--help' || argv[0] === 'help') { emit(help); return 0; }
     const group = argv[0]!;
-    const single = ['status', 'enroll', 'bind', 'mcp', 'connector'].includes(group);
+    const single = ['status', 'enroll', 'bind', 'mcp', 'connector','terminal-connector'].includes(group);
     const command = single ? group : `${group} ${argv[1] ?? ''}`;
     const args = argv.slice(single ? 1 : 2);
     const specs: Record<string, [string[], number?, boolean?]> = {
@@ -72,8 +75,9 @@ export async function runCli(argv: string[] = process.argv.slice(2), options: Cl
       enroll: [['name', 'parent', 'data', 'file']], bind: [['source', 'project', 'thread', 'agent', 'native-session']], 'bindings list': [[]],
       'context search': [['project', 'limit', 'mode', 'scope'], 1], 'context fetch': [['neighbors'], 1], 'context catchup': [['project', 'consumer', 'limit']], 'context ack': [['project', 'consumer', 'through']], 'context status': [['project', 'consumer']],
       'runs submit': [['project', 'thread', 'input', 'request-id', 'mode', 'target', 'data', 'file']], 'runs get': [[], 1], 'runs list': [['thread']], 'runs cancel': [[], 1], 'archive sync': [[]],
-      'token create': [['subject', 'project', 'label'], 0, true], 'token revoke': [[], 1], 'socials bind': [['connection', 'sender', 'chat', 'topic', 'topic-kind', 'project', 'thread']],
-      mcp: [['project', 'consumer']], connector: [['connector-config', 'once', 'poll-ms']],
+      'history list': [[]], 'history adopt': [['source', 'project', 'thread', 'agent', 'session']],
+      'token create': [['subject', 'project', 'label'], 0, true], 'token revoke': [[], 1], 'socials bind': [['connection', 'sender', 'chat', 'topic', 'topic-kind', 'project', 'thread', 'mode', 'target']],
+      mcp: [['project', 'consumer']], connector: [['connector-config', 'once', 'poll-ms']], 'terminal-connector':[['connector-config','once','poll-ms']],
     };
     const spec = specs[command] ?? invalid('Unknown command; use --help');
     const { values, positionals } = parse(args, spec[0], spec[1] ?? 0, spec[2] ?? false);
@@ -109,11 +113,17 @@ export async function runCli(argv: string[] = process.argv.slice(2), options: Cl
       case 'runs list': result = await client.listRuns(str(values, 'thread')); break;
       case 'runs cancel': result = await client.cancelRun(positionals[0]!); break;
       case 'archive sync': result = await client.syncArchive(); break;
+      case 'history list': result = await client.historyInventory(); break;
+      case 'history adopt': result = await client.adoptHistory({ sourceId: required(values, 'source'), projectId: required(values, 'project'), threadId: required(values, 'thread'), agent: required(values, 'agent'), sessionId: required(values, 'session') }); break;
       case 'token create': result = await client.createToken({ subjectId: required(values, 'subject'), projectIds: (values.project as string[] | undefined) ?? [], label: required(values, 'label') }); break;
       case 'token revoke': result = await client.revokeToken(positionals[0]!); break;
-      case 'socials bind': result = await client.bindSocial({ connectionId: required(values, 'connection'), senderId: required(values, 'sender'), chatId: required(values, 'chat'), projectId: required(values, 'project'), threadId: required(values, 'thread'), topicId: str(values, 'topic'), topicKind: str(values, 'topic-kind') }); break;
+      case 'socials bind': result = await client.bindSocial({ connectionId: required(values, 'connection'), senderId: required(values, 'sender'), chatId: required(values, 'chat'), projectId: required(values, 'project'), threadId: required(values, 'thread'), topicId: str(values, 'topic'), topicKind: str(values, 'topic-kind'), ...(values.mode || values.target ? { execution: { mode: (str(values, 'mode') ?? 'discuss') as 'discuss' | 'work', ...(values.target ? { targetId: str(values, 'target') } : {}) } } : {}) }); break;
       case 'mcp': {
         const { startMcp } = await import('./mcp.js'); await startMcp(client, { projectId: required(values, 'project'), consumer: required(values, 'consumer') }); return 0;
+      }
+      case 'terminal-connector': {
+        const {loadConnectorConfig}=await import('./connector.js');const {runTerminalConnector}=await import('./terminal.js');
+        result=await runTerminalConnector(client,await loadConnectorConfig(required(values,'connector-config')),{once:values.once===true,pollMs:num(values,'poll-ms',2000),signal:options.signal});break;
       }
       case 'connector': {
         const { loadConnectorConfig, runConnector } = await import('./connector.js');

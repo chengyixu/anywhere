@@ -1,4 +1,6 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type {z} from 'zod';
+import {EmbeddingStatusSchema} from '../../../src/contracts/index.js';
 import type {
   ContextItem,
   Resource,
@@ -17,6 +19,8 @@ export function Context({
   projectId: string;
   resources: Resource[];
 }) {
+  const [index,setIndex]=useState<z.infer<typeof EmbeddingStatusSchema>|null>(null);
+  useEffect(()=>{let active=true;setIndex(null);void api.indexStatus(projectId).then(value=>{if(active)setIndex(value);}).catch(()=>{});return()=>{active=false;};},[api,projectId]);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<SearchQuery['mode']>('hybrid');
   const [scope, setScope] = useState('project');
@@ -42,6 +46,7 @@ export function Context({
         ...(scope === 'project' ? { projectId } : {}),
       });
       if (current === generation.current) setResult(value);
+      if(scope==='project'){const status=await api.indexStatus(projectId).catch(()=>null);if(current===generation.current)setIndex(status);}
     } catch (cause) {
       if (current === generation.current) setError(errorMessage(cause));
     } finally {
@@ -113,6 +118,7 @@ export function Context({
           </button>
         </div>
       </form>
+      {index&&<Notice>Project semantic coverage: {index.indexed} of {index.total} records indexed · {index.pending} pending · {index.failed} deferred after errors.</Notice>}
       {error && <Notice error>{error}</Notice>}
       {result?.semantic === 'unavailable' && (
         <Notice>
@@ -136,7 +142,7 @@ export function Context({
             </h2>
             <span className="subtle">
               {result.semantic === 'ready'
-                ? 'Semantic index ready'
+                ? 'Semantic retrieval available'
                 : result.semantic === 'not_requested'
                   ? 'Lexical search'
                   : 'Semantic index unavailable'}
@@ -154,7 +160,7 @@ export function Context({
                     {name(hit.item.projectId)} / {name(hit.item.threadId)}
                   </strong>
                   <time dateTime={hit.item.occurredAt}>
-                    {dateTime(hit.item.occurredAt)}
+                    {hit.item.metadata.occurrenceTime==='unknown'?'Observed/imported: ':''}{dateTime(hit.item.occurredAt)}{hit.item.metadata.occurrenceTime==='unknown'?' · original time unknown':''}
                   </time>
                 </div>
                 <p className="message-body">{hit.item.text}</p>
@@ -207,7 +213,7 @@ export function Context({
                 <div className="message-meta">
                   <strong>{item.role}</strong>
                   <time dateTime={item.occurredAt}>
-                    {dateTime(item.occurredAt)}
+                    {item.metadata.occurrenceTime==='unknown'?'Observed/imported: ':''}{dateTime(item.occurredAt)}{item.metadata.occurrenceTime==='unknown'?' · original time unknown':''}
                   </time>
                 </div>
                 {item.cut && (

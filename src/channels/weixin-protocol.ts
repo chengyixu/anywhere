@@ -75,7 +75,12 @@ export function parseWeixinApiJson<T = unknown>(raw: string): T {
     } else index = cursor;
   }
   return JSON.parse(output, (key, value) => {
-    if (ID_FIELDS.has(key) && value !== undefined && !validIdentifier(typeof value === 'string' ? value : '')) throw new ChannelError('INVALID_IDENTIFIER', 'Invalid Weixin uint64 identifier');
+    if (ID_FIELDS.has(key) && value !== undefined) {
+      // Numeric wire tokens are validated before quoting above. Upstream also
+      // declares string item/reference IDs, including empty protobuf defaults.
+      if (typeof value !== 'string' || value.length > 256 || /[\x00-\x20\x7f]/.test(value)) throw new ChannelError('INVALID_IDENTIFIER', 'Invalid Weixin identifier');
+      if (/^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(value) && !validIdentifier(value)) throw new ChannelError('INVALID_IDENTIFIER', 'Invalid Weixin uint64 identifier');
+    }
     return value;
   }) as T;
 }

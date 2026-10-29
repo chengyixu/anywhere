@@ -116,6 +116,21 @@ test('archive projection deduplicates archive+part, preserves evidence, and dete
   await assert.rejects(store.listContext(ungranted, project.id, 0, 10), error('FORBIDDEN'));
 });
 
+test('owner recent context stays inside the authorized project scope', async () => {
+  assert.ok(store, 'Store implementation is required');
+  const exchange = await projectEvidence();
+  await store.projectExchange(exchange);
+  const fresh = await store.recentOwnerContext(admin,10);
+  assert.ok(fresh.some(item => item.ownerId === admin.ownerId && item.projectId === project.id));
+  const otherProject=await store.createResource(outsider,input('project','Other owner recent'));
+  const otherThread=await store.createResource(outsider,input('thread','Other owner recent thread',{parentId:otherProject.id}));
+  const otherSource=await store.createResource(outsider,input('source','Other owner source',{config:{projectId:otherProject.id}}));
+  const otherBinding=await store.createBinding(outsider,{sourceId:otherSource.id,projectId:otherProject.id,threadId:otherThread.id,agent:'pi',nativeSessionId:'other-owner-recent'});
+  await store.projectExchange({binding:otherBinding,exchange:{archiveId:'other-owner-recent',agent:'pi',sessionId:otherBinding.gatewaySessionId,occurredAt:'2026-10-16T00:00:00Z',input:[],output:[],cut:false,metadata:{}},parts:[{role:'user',text:'Private other owner recent',ordinal:0}]});
+  assert.ok((await store.recentOwnerContext(outsider,10)).some(item=>item.ownerId===outsider.ownerId));
+  assert.ok((await store.recentOwnerContext(admin,10)).every(item=>item.ownerId===admin.ownerId));
+});
+
 test('lexical and exact vector searches scope before ranking and preserve model dimensions', async () => {
   assert.ok(store, 'Store implementation is required');
   const hits = await store.searchLexical(restricted, 'portfolio risk budget', project.id, 10);
@@ -155,6 +170,7 @@ test('durable request IDs deduplicate concurrently and reject changed payloads',
   assert.equal(requests.filter(x => !x.duplicate).length, 1);
   await assert.rejects(store.createRun(restricted, runInput('same-request', { input: 'Execute different work' })), error('REQUEST_CONFLICT'));
   await assert.rejects(store.getRun(outsider, requests[0]!.run.id), error('NOT_FOUND'));
+  await store.updateRun(requests[0]!.run.id,'completed','deduplicated request verified');
 });
 
 test('worker claims serialize each thread, allow other threads, and never repeat unknown runs', async () => {
@@ -168,12 +184,13 @@ test('worker claims serialize each thread, allow other threads, and never repeat
   assert.equal(new Set(active.map(x => x.threadId)).size, 2);
   assert.equal(await store.recoverRuns(), 2);
   assert.equal((await store.getRun(restricted, active[0]!.id)).state, 'unknown');
+  assert.equal(await store.claimRun(),null,'unknown runs are not repeated');
+  await store.createRun(restricted,runInput('explicit-after-unknown'));
   const next = await store.claimRun();
   assert.ok(next);
   assert.notEqual(next.id, active[0]!.id);
-  await store.updateRun(next.id, 'completed', 'Result survived reconnection');
-  assert.equal((await store.getRun(restricted, next.id)).output, 'Result survived reconnection');
-  await assert.rejects(store.updateRun(next.id, 'running', ''), error('INVALID_RUN_STATE'));
+  assert.equal((await store.getRun(restricted,next.id)).state,'running');
+  await store.updateRun(next.id,'failed','','isolated test cleanup');
 });
 
 test('native runtime claims enforce source identity and authorized target, recovery retains unknown outcome', async () => {
@@ -195,6 +212,44 @@ test('native runtime claims enforce source identity and authorized target, recov
   await assert.rejects(store.completeRuntime(restricted, source.id, task.id, { state: 'completed', output: 'changed result' }), error('RUNTIME_RESULT_CONFLICT'));
 });
 
+test('native social work claims revalidate disabled and rebound conversation grants', async () => {
+  const connection = await store.createResource(admin,input('social','Native social authorization',{config:{platform:'wechat',credentialRef:'WX_NATIVE'}}));
+  let binding = await store.bindSocial(admin,{connectionId:connection.id,senderId:'native-sender',chatId:'native-chat',projectId:project.id,threadId:thread.id,execution:{mode:'work',targetId:source.id}});
+  const admitted=await store.admitSocial({connectionId:connection.id,platform:'wechat',eventId:'native-revocation',messageId:'native-revocation',senderId:'native-sender',chatId:'native-chat',text:'Explicit native task',occurredAt:'2026-10-16T00:00:00Z',replyState:{}});
+  const claimed=await store.claimRun();assert.equal(claimed?.id,admitted.run.id);await store.enqueueRuntime(claimed!);
+  binding=await store.updateResource(admin,binding.id,{enabled:false},binding.revision);
+  await assert.rejects(store.claimRuntime(restricted,source.id),error('FORBIDDEN'));
+  const otherThread=await store.createResource(admin,input('thread','Different social scope',{parentId:project.id}));
+  binding=await store.bindSocial(admin,{connectionId:connection.id,senderId:'native-sender',chatId:'native-chat',projectId:project.id,threadId:otherThread.id});
+  await assert.rejects(store.authorizeRun(admitted.run.id),error('FORBIDDEN'));
+  await assert.rejects(store.claimRuntime(restricted,source.id),error('FORBIDDEN'));
+  await store.updateResource(admin,binding.id,{enabled:false},binding.revision);
+  await assert.rejects(store.updateRun(admitted.run.id,'cancelled',''), e => error('NATIVE_CANCEL_UNAVAILABLE')(e) && (e as AppError).status === 409);
+  await store.updateRun(admitted.run.id,'failed','','The native task was never claimed after its grant was revoked');
+});
+
+test('social execution edits validate targets, preserve route identity and never replay old events as work', async () => {
+  const connection = await store.createResource(admin, input('social', 'WeChat work', { config: { platform: 'wechat', credentialRef: 'WX_WORK' } }));
+  const bound = await store.bindSocial(admin, { connectionId: connection.id, senderId: 'work-sender', chatId: 'work-chat', projectId: project.id, threadId: thread.id });
+  const event = { connectionId: connection.id, platform: 'wechat' as const, eventId: 'discuss-before-switch', messageId: 'message-before-switch', senderId: 'work-sender', chatId: 'work-chat', text: 'An explicit native task', occurredAt: '2026-10-16T12:00:00.000Z', replyState: {} };
+  const first = await store.admitSocial(event);
+  assert.equal(first.run.mode, 'discuss');
+  await assert.rejects(store.updateResource(admin, bound.id, { config: { ...bound.config, execution: { mode: 'discuss', targetId: source.id } } }, bound.revision), error('INVALID_SOCIAL_EXECUTION'));
+  await assert.rejects(store.updateResource(admin, bound.id, { config: { ...bound.config, threadId: 'another-thread' } }, bound.revision), error('BINDING_CONFLICT'));
+  const switched = await store.updateResource(admin, bound.id, { config: { ...bound.config, execution: { mode: 'work', targetId: source.id } } }, bound.revision);
+  await assert.rejects(store.updateResource(admin, bound.id, { config: bound.config }, bound.revision), error('REVISION_CONFLICT'));
+  const replay = await store.admitSocial(event);
+  assert.equal(replay.run.id, first.run.id); assert.equal(replay.run.mode, 'discuss'); assert.equal(replay.duplicate, true);
+  const work = await store.admitSocial({ ...event, eventId: 'work-after-switch', messageId: 'work-after-switch' });
+  assert.equal(work.run.mode, 'work'); assert.equal(work.run.targetId, source.id);
+  const disabled = await store.updateResource(admin, source.id, { enabled: false }, (await store.getResource(admin, source.id)).revision);
+  await assert.rejects(store.admitSocial({ ...event, eventId: 'disabled-work', messageId: 'disabled-work' }), error('RESOURCE_DISABLED'));
+  assert.equal((await store.admitSocial(event)).run.id, first.run.id);
+  await store.updateResource(admin, source.id, { enabled: true }, disabled.revision);
+  await store.updateResource(admin, switched.id, { enabled: false }, switched.revision);
+  await store.updateRun(first.run.id, 'cancelled', ''); await store.updateRun(work.run.id, 'cancelled', '');
+});
+
 test('social sender grants admit once, persist one reply intent, and respect disabled bindings/connections', async () => {
   assert.ok(store, 'Store implementation is required');
   const connection = await store.createResource(admin, input('social', 'Telegram', { config: { platform: 'telegram', credentialRef: 'BOT_TOKEN' } }));
@@ -213,6 +268,12 @@ test('social sender grants admit once, persist one reply intent, and respect dis
   assert.deepEqual(deliveries[0]?.replyState, { senderId: 'sender-1', message_thread_id: 'topic-route' });
   assert.equal((await store.pendingDeliveries()).length, 0, 'Claimed sends cannot be blindly repeated');
   await store.finishDelivery(deliveries[0]!.id, 'unknown', undefined, 'acknowledgement lost');
+  assert.equal((await store.pendingDeliveries()).length, 0);
+  const failed = await store.admitSocial({ ...social, eventId: 'native-failed', messageId: 'native-failed' });
+  await store.updateRun(failed.run.id, 'failed', '', 'Native agent is busy');
+  const failures = await store.pendingDeliveries();
+  assert.equal(failures.length, 1); assert.equal(failures[0]?.run.id, failed.run.id); assert.equal(failures[0]?.run.state, 'failed');
+  await store.finishDelivery(failures[0]!.id, 'accepted');
   assert.equal((await store.pendingDeliveries()).length, 0);
   await store.updateResource(admin, binding.id, { enabled: false }, binding.revision);
   await assert.rejects(store.admitSocial({ ...social, eventId: 'event-2' }), error('SOCIAL_UNBOUND'));

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { z } from 'zod';
 
 test('resource input rejects unknown kind and blank names before storage', async () => {
   const c = await import('./index.js');
@@ -15,11 +17,54 @@ test('a name-only patch does not reset existing configuration or capabilities', 
   assert.deepEqual(c.ResourcePatchSchema.parse({ name: 'Renamed' }), { name: 'Renamed' });
 });
 
-test('run submission requires an explicit runtime for work or attach', async () => {
+test('hosted Work needs no native target while attach remains explicit', async () => {
   const c = await import('./index.js');
   const base = { projectId: 'p1', threadId: 't1', input: 'Review the idea', requestId: 'req1' };
-  assert.equal(c.RunInputSchema.safeParse({ ...base, mode: 'work' }).success, false);
+  assert.equal(c.RunInputSchema.safeParse({ ...base, mode: 'work' }).success, true);
+  assert.equal(c.RunInputSchema.safeParse({ ...base, mode: 'attach' }).success, false);
+  assert.equal(c.RunInputSchema.safeParse({ ...base, mode: 'work', targetId:'native' }).success, true);
+  assert.equal(c.RunInputSchema.safeParse({ ...base, mode: 'discuss', targetId:'native' }).success, false);
   assert.equal(c.RunInputSchema.safeParse({ ...base, mode: 'discuss' }).success, true);
+});
+
+test('social execution supports hosted Work and optional native selection', async () => {
+  const c = await import('./index.js');
+  assert.deepEqual(c.SocialExecutionSchema.parse({}), { mode: 'discuss' });
+  assert.equal(c.SocialExecutionSchema.safeParse({ mode: 'work' }).success, true);
+  assert.deepEqual(c.SocialExecutionSchema.parse({ mode: 'work', targetId: 'native-target' }), { mode: 'work', targetId: 'native-target' });
+  assert.equal(c.SocialExecutionSchema.safeParse({ mode: 'attach', targetId: 'native-target' }).success, false);
+  assert.equal(c.SocialExecutionSchema.safeParse({ mode: 'discuss', targetId: 'native-target' }).success, false);
+});
+
+test('run and social contracts do not create a second project-based memory routing authority', async () => {
+  const c = await import('./index.js');
+  const run = { projectId: 'p1', threadId: 't1', input: 'Question', requestId: 'r1', memoryProjectIds: ['p2'] };
+  const parsed=c.RunInputSchema.safeParse(run);
+  assert.equal(parsed.success,true);
+  if(parsed.success)assert.equal('memoryProjectIds' in parsed.data,false);
+  assert.equal(c.SocialExecutionSchema.safeParse({ mode: 'work', memoryProjectIds: ['p2'] }).success,false);
+});
+
+test('history schemas are exported and registered for client and generated contract consumers', async () => {
+  const c = await import('./index.js');
+  assert.equal(typeof c.schemas.HistoryInventory?.parse, 'function', 'canonical inventory is registered');
+  const inventory = { sessions: [{ agent: 'pi', id: 'existing', key: 'pi:existing', source: 'gateway', retainedTextBytes: 0 }], limit: 5000, possiblyTruncated: false };
+  assert.deepEqual(c.HistoryInventorySchema.parse(inventory), inventory);
+  assert.equal(c.schemas.HistorySession, c.HistorySessionSchema);
+  assert.equal(c.schemas.HistoryAdoptInput, c.HistoryAdoptInputSchema);
+  const input = { sourceId: 'source', projectId: 'project', threadId: 'thread', agent: 'pi', sessionId: 'existing' };
+  assert.equal(c.HistoryAdoptInputSchema.safeParse({ ...input, ownerId: 'text-inferred-owner' }).success, false);
+  assert.equal(c.schemas.HistoryAdoptResult.safeParse({ binding: { ...input, id: 'binding', ownerId: 'owner', nativeSessionId: 'existing', gatewaySessionId: 'existing', createdAt: '2026-10-16T00:00:00.000Z' }, sync: { imported: 0, bindings: 1, errors: [] } }).success, true);
+});
+
+test('generated run-list query contract shares canonical optional ID validation', async () => {
+  const { IdSchema } = await import('./index.js');
+  const document = JSON.parse(await readFile(new URL('../../contracts/openapi.json', import.meta.url), 'utf8'));
+  const { $schema: _, ...id } = z.toJSONSchema(IdSchema, { target: 'draft-7', io: 'output' });
+  assert.deepEqual(document.paths['/api/runs'].get.parameters, [
+    { name: 'threadId', in: 'query', required: false, schema: id },
+    { name: 'requestId', in: 'query', required: false, schema: id },
+  ]);
 });
 
 test('shared fixture preserves opaque platform IDs and explicit incomplete context', async () => {

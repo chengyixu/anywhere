@@ -1,5 +1,105 @@
 project: anywhere
 bugs:
+  - id: ANYWHERE-OPENWEBUI-VOICE-MODES
+    user_visible_symptom: Ambiguous dictation/call controls obscured whether replies should be spoken or pure text, and reply-only tests failed to observe actual TTS.
+    guard: integrations/openwebui/voice-ui/verify.sh, voice-modes.test.ts and scripts/verify-openwebui-modes.mjs
+    observable_signal: Visible shared Phone call or I speak → text selection controls output independently of capture; real ASR reaches chat in both modes, text dispatches zero speech and Phone call emits utterance start/end without errors. Switching invalidates stale playback and delayed microphone grants cannot reopen capture.
+  - id: ANYWHERE-OPENWEBUI-SILENT-CJK-SPEECH
+    user_visible_symptom: Phone call showed a completed reply but nothing was spoken because Chinese text went to the default English browser voice.
+    guard: integrations/openwebui/voice-ui/voice-modes.test.ts (chooseSpeechVoice) and the 400 ms speech-duration check in scripts/verify-openwebui-modes.mjs
+    observable_signal: A Chinese reply speaks through a zh voice with lang zh-CN for seconds; the default voice ends in about 110 ms with no boundary events.
+  - id: ANYWHERE-OPENWEBUI-NEXORA-IDENTITY
+    user_visible_symptom: A separate bootstrap login duplicated Nexora identity and risked creating a second user when enabling SSO.
+    guard: deploy/openwebui/test_sso.py and deploy/openwebui/test_deployment.py
+    observable_signal: Nexora issuer/subject links to the original Open WebUI UUID with chats/role/grant intact; password authentication, signup and unverified email merging stay disabled; SQLite snapshot handles close before manifest traversal.
+  - id: ANYWHERE-CANCEL-BEFORE-DISPATCH
+    user_visible_symptom: Stop acknowledged cancellation during memory or SDK preflight but a fresh provider operation could still begin; a stale queued snapshot could also cancel already-claimed native work.
+    guard: tests/core-service.test.ts, src/infrastructure/pi/runner.test.ts and tests/core-store.test.ts
+    observable_signal: Actual provider dispatch rechecks current cancellation and grants; no HTTP follows acknowledged Stop; locked native transitions refuse with NATIVE_CANCEL_UNAVAILABLE.
+  - id: ANYWHERE-OPENWEBUI-EXECUTION-IDENTITY
+    user_visible_symptom: Background UI generation, duplicate response requests or an edited branch could execute unintended hosted Work or attach another user to a retained conversation.
+    guard: integrations/openwebui/test_anywhere_pipe.py and deploy/openwebui/test_deployment.py through scripts/verify-openwebui.sh
+    observable_signal: Only the injected mapped owner and normal current user turn submit one durable run; auxiliary tasks, unknown identities and unsupported branches fail before execution, and repeated requests reconcile retained run identity without replay.
+  - id: ANYWHERE-CJK-BULLET-FULLTEXT
+    user_visible_symptom: A WeChat Work query formatted as hyphen bullets produced an all-negative PostgreSQL full-text tree and timed out across the retained archive before Pi responded.
+    guard: src/infrastructure/postgres/lexical-query.test.ts and tests/lexical-store.test.ts
+    observable_signal: The exact three-line CJK work-list parses as positive OR lexemes; its scoped full-text candidates fall from the full corpus to four while trigram and literal matching still use the original input.
+  - id: ANYWHERE-NATIVE-MEMORY-FRESHNESS
+    user_visible_symptom: New ohmyherdr chats had retained Magpie evidence but no core binding; old payloads displaced newer evidence and repeated full tool results caused a two-minute compaction timeout.
+    guard: src/cli/native-history.test.ts, tests/native-history.test.ts, src/application/search.test.ts and src/infrastructure/pi/runner.test.ts
+    observable_signal: A new exact native session in a registered workspace imports once with its source grant and stays on central refresh; actual SDK requests retain current prepared memory and bounded evidence while raw history stays intact.
+  - id: ANYWHERE-GROWING-MEMORY-RETRIEVAL
+    user_visible_symptom: Repeated rolling-prefix imports amplified retained records, and wide vector ranking plus punctuation scans timed out both retrieval branches before Pi could start.
+    guard: src/infrastructure/magpie/archive.test.ts, tests/core-archive-replay.test.ts, tests/embedding-store.test.ts and tests/lexical-store.test.ts
+    observable_signal: Changed or removed snapshot prefixes do not rename unchanged parts; exact vector scoring materializes scalars only and fetches payloads after ranking; punctuation keeps zero-score literal matching without full-document scoring.
+  - id: ANYWHERE-HYBRID-LEXICAL-TIMEOUT
+    user_visible_symptom: A keyword query scanned long memory records for ten seconds and failed social Work before Gemma retrieval or Pi execution started.
+    guard: src/application/search.test.ts, tests/lexical-store.test.ts and tests/social-supervisor.test.ts
+    observable_signal: Independent Gemma retrieval survives a keyword outage with an explicit notice; long-text queries use existing indexes within their transaction; failure replies identify the run without inventing a native target.
+  - id: ANYWHERE-REMOTE-WORK-MEMORY
+    user_visible_symptom: Work required a native target and hosted Pi lacked normal tools and prepared shared memory.
+    guard: src/infrastructure/pi/runner.test.ts and tests/core-service.test.ts
+    observable_signal: Targetless Work creates a real file from prepared core evidence; configured native skills/extensions load and revoked social memory is denied.
+  - id: ANYWHERE-HISTORY-ADOPTION
+    user_visible_symptom: Existing Magpie sessions were invisible to core recall because enrollment generated unrelated gateway IDs.
+    guard: tests/history-adoption.test.ts and src/cli/history.test.ts
+    observable_signal: Explicit adoption preserves the official gateway identity with live grants and scoped original evidence projection.
+  - id: ANYWHERE-SOCIAL-WORK-TARGET
+    user_visible_symptom: Social messages could only discuss, and the earlier Work selector required a native target; failed native work produced no reply.
+    guard: tests/core-store.test.ts, tests/social-supervisor.test.ts and web/tests/social-work-selector.test.ts
+    observable_signal: Work defaults to hosted Pi without a target and accepts an explicit native target; revision-controlled selection snapshots mode and optional target once, replay preserves the original run, and terminal outcomes produce one status reply.
+  - id: ANYWHERE-HERDR-COMPLETION-OUTPUT
+    user_visible_symptom: Native work returned agent metadata and could dispatch to a busy or replaced native target.
+    guard: src/infrastructure/runtime/herdr.test.ts and src/cli/connector.test.ts
+    observable_signal: Preflight identity/readiness and advancing completion precede bounded labelled terminal observation; unknown outcomes never replay.
+  - id: ANYWHERE-WECHAT-PROTOBUF-DEFAULTS
+    user_visible_symptom: A confirmed real WeChat account degraded because successful polling omitted ret and string item identifiers were rejected.
+    guard: src/channels/manager.test.ts and src/channels/channels.test.ts
+    observable_signal: Success may omit protobuf-default ret zero; numeric uint64 tokens remain exact while safe string item/reference identifiers are preserved.
+  - id: ANYWHERE-TERMINAL-DENIED-CALLER
+    user_visible_symptom: A denied same-owner caller could terminate another creator's terminal.
+    guard: src/application/terminals.test.ts
+    observable_signal: Unrelated read/input/close rejects without changing the legitimate session.
+  - id: ANYWHERE-TERMINAL-CLOSED-GAP
+    user_visible_symptom: Closed output could hide eviction of the initial full ANSI screen.
+    guard: src/application/terminals.test.ts
+    observable_signal: Reads validate retained continuity even after a session closes.
+  - id: ANYWHERE-MEDIA-CANCEL-RESERVATION
+    user_visible_symptom: Cancelling before retention left a pending event blocking Telegram replay.
+    guard: tests/social-media.test.ts
+    observable_signal: Known pre-create cancellation releases only this attempt's reservation; uncertain writes stay pending.
+  - id: ANYWHERE-PAIRING-CREDENTIAL-STAGING
+    user_visible_symptom: Cancelled QR confirmation or failed credential CAS could mutate active account state.
+    guard: src/interfaces/social-control.test.ts
+    observable_signal: Fresh secret references publish only on successful resource revision update; identity pin occurs on receiver activation.
+  - id: ANYWHERE-INDEX-STARVATION
+    user_visible_symptom: Slow sequential document inference delayed new runs and social delivery.
+    guard: src/interfaces/indexer.test.ts
+    observable_signal: Held inference leaves run/social loops progressing and owned shutdown aborts inference.
+  - id: ANYWHERE-UPLOAD-REVOKED
+    user_visible_symptom: A token revoked during media extraction still admitted and returned the upload.
+    guard: tests/upload-revocation.test.ts
+    observable_signal: Revocation during extraction returns UNAUTHORIZED with no metadata admission.
+  - id: ANYWHERE-MEDIA-UNICODE
+    user_visible_symptom: Truncating an emoji produced a lone surrogate rejected by PostgreSQL JSONB.
+    guard: tests/attachments.test.ts and tests/media-extraction.test.ts
+    observable_signal: Bounded extracted text contains only valid Unicode scalar values.
+  - id: ANYWHERE-NATIVE-FILES
+    user_visible_symptom: Native work silently omitted uploaded source files.
+    guard: tests/runtime-attachments.test.ts
+    observable_signal: Claimed native task contains scoped bounded source material and durable message is unchanged.
+  - id: ANYWHERE-SOCIAL-SETUP
+    user_visible_symptom: An unfinished WeChat connection prevented healthy peers from reconciling; confirmed pairing left a stale edit revision.
+    guard: src/channels/manager.test.ts and web/tests/social-controls.test.ts
+    observable_signal: Mixed connections reconcile independently and confirmation reloads the saved resource before enabling.
+  - id: ANYWHERE-LONG-SEMANTIC
+    user_visible_symptom: An oversized oldest context item starved semantic indexing; search missed its final section.
+    guard: tests/embedding-boundary.test.ts and tests/embedding-store.test.ts
+    observable_signal: Real-tokenizer chunks cover the final character; failed records back off while later evidence is indexed.
+  - id: ANYWHERE-INDEX-OVERLAP
+    user_visible_symptom: Worker and maintenance inferred the same pending documents concurrently.
+    guard: tests/core-service.test.ts
+    observable_signal: Concurrent indexing callers share one service operation and each document is inferred once.
   - id: ANYWHERE-PATCH-DEFAULTS
     user_visible_symptom: Renaming a resource reset its configuration and re-enabled it.
     guard: src/contracts/contracts.test.ts

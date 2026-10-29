@@ -7,6 +7,7 @@ bash scripts/repo-guards.sh "$ROOT"
 npm run contracts
 node scripts/validate-openapi.mjs
 npm run typecheck
+bash scripts/verify-openwebui.sh
 npm test
 bash scripts/with-test-db.sh npm run test:integration
 npm run build

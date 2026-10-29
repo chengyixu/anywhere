@@ -1,6 +1,15 @@
 import { z } from 'zod';
+export * from './terminal.js';
+export * from './history.js';
+export * from './magpie-context.js';
+export * from './native-history.js';
+import { NativeHistoryAdoptInputSchema } from './native-history.js';
+import { HistorySessionSchema, HistoryInventorySchema, HistoryAdoptInputSchema } from './history.js';
+import { MagpieContextHitSchema, MagpieContextSearchSchema, MagpieContextReadInputSchema, MagpieContextReadSchema } from './magpie-context.js';
+import {TerminalOpenInputSchema,TerminalSessionSchema,TerminalFrameSchema,TerminalCommandSchema,TerminalInputSchema,TerminalPageSchema,TerminalTaskSchema,TerminalExchangeSchema,TerminalExchangeResultSchema} from './terminal.js';
 
-export const IdSchema = z.string().min(1).max(256);
+import {IdSchema} from './primitives.js';
+export {IdSchema} from './primitives.js';
 export const ResourceKindSchema = z.enum(['project', 'thread', 'device', 'source', 'workspace', 'social', 'deployment']);
 export const ResourceInputSchema = z.object({
   kind: ResourceKindSchema,
@@ -45,18 +54,22 @@ export const SearchQuerySchema = z.object({
 });
 export const SearchHitSchema = z.object({ item: ContextItemSchema, score: z.number(), methods: z.array(z.string()) });
 export const SearchResultSchema = z.object({ hits: z.array(SearchHitSchema), semantic: z.enum(['ready', 'unavailable', 'not_requested']), notice: z.string().optional() });
+export const EmbeddingStatusSchema=z.object({model:z.string(),total:z.number().int().nonnegative(),indexed:z.number().int().nonnegative(),pending:z.number().int().nonnegative(),failed:z.number().int().nonnegative()});
+export const ReindexResultSchema=z.object({queued:z.number().int().nonnegative()});
 export const ContextPageSchema = z.object({ items: z.array(ContextItemSchema), cursor: z.number().int().nonnegative(), hasMore: z.boolean() });
+export const AttachmentIdsSchema=z.array(IdSchema).max(8);
+export const TelegramCredentialInputSchema=z.object({token:z.string().trim().min(10).max(256).regex(/^[0-9]+:[A-Za-z0-9_-]+$/)}).strict();
 export const AttachmentInputSchema = z.object({projectId:IdSchema,threadId:IdSchema,name:z.string().min(1).max(240).refine(v=>!/[\\/\\\\\x00-\x1f]/.test(v)&&v!=='.'&&v!=='..','A safe filename is required'),mimeType:z.enum(['text/plain','text/markdown','application/json','application/pdf','image/png','image/jpeg','audio/mpeg','audio/mp4','audio/wav','audio/ogg'])});
-export const AttachmentSchema = AttachmentInputSchema.extend({id:IdSchema,ownerId:IdSchema,size:z.number().int().nonnegative(),sha256:z.string(),createdAt:z.iso.datetime(),text:z.string().optional(),extraction:z.enum(['text','unsupported'])});
+export const AttachmentSchema = AttachmentInputSchema.extend({id:IdSchema,ownerId:IdSchema,size:z.number().int().nonnegative(),sha256:z.string(),createdAt:z.iso.datetime(),text:z.string().optional(),extraction:z.enum(['text','unsupported']),extractionInfo:z.object({method:z.enum(['utf8','pdf','ocr','speech']),truncated:z.boolean(),notice:z.string().optional()}).optional()});
 export const RunInputSchema = z.object({
   projectId: IdSchema, threadId: IdSchema, input: z.string().trim().min(1).max(100000),
   requestId: IdSchema, mode: z.enum(['discuss', 'work', 'attach']).default('discuss'),
-  targetId: IdSchema.optional(), attachmentIds:z.array(IdSchema).max(8).optional(),
-}).refine(v => v.mode === 'discuss' || !!v.targetId, { message: 'A native runtime target is required', path: ['targetId'] });
+  targetId: IdSchema.optional(), attachmentIds:AttachmentIdsSchema.optional(),
+}).strip().refine(v => v.mode === 'attach' ? !!v.targetId : v.mode !== 'discuss' || v.targetId === undefined, { message: 'Attach requires a native target; Discuss has no execution target', path: ['targetId'] });
 export const RunSchema = z.object({
   id: IdSchema, ownerId: IdSchema, projectId: IdSchema, threadId: IdSchema,
   requestId: IdSchema, input: z.string(), output: z.string(),
-  mode: z.enum(['discuss', 'work', 'attach']), targetId: IdSchema.optional(), attachmentIds:z.array(IdSchema).max(8).optional(),
+  mode: z.enum(['discuss', 'work', 'attach']), targetId: IdSchema.optional(), attachmentIds:AttachmentIdsSchema.optional(),
   state: z.enum(['queued', 'running', 'completed', 'failed', 'cancelled', 'unknown']),
   error: z.string().optional(), createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(),
 });
@@ -70,13 +83,16 @@ export const SocialInputSchema = z.object({
   connectionId: IdSchema, platform: z.enum(['telegram', 'wechat']), eventId: IdSchema,
   messageId: IdSchema, senderId: IdSchema, chatId: IdSchema,
   topicId: IdSchema.optional(), topicKind: z.string().optional(),
-  text: z.string().min(1).max(100000), occurredAt: z.iso.datetime(),
+  text: z.string().max(100000), attachmentIds:AttachmentIdsSchema.optional(), occurredAt: z.iso.datetime(),
   replyState: z.record(z.string(), z.unknown()).default({}),
-});
+}).refine(v=>!!v.text.trim()||!!v.attachmentIds?.length,{message:'Social input requires text or attachments'});
+export const SocialExecutionSchema = z.object({
+  mode: z.enum(['discuss', 'work']).default('discuss'), targetId: IdSchema.optional(),
+}).strict().refine(value => value.mode === 'work' || value.targetId === undefined, { message: 'Discussion has no execution target; Work defaults to hosted Pi', path: ['targetId'] });
 export const SocialBindingInputSchema = z.object({
   connectionId: IdSchema, senderId: IdSchema, chatId: IdSchema,
   topicId: IdSchema.optional(), topicKind: z.string().optional(),
-  projectId: IdSchema, threadId: IdSchema,
+  projectId: IdSchema, threadId: IdSchema, execution: SocialExecutionSchema.optional(),
 });
 export const ErrorSchema = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 export const HealthSchema = z.object({
@@ -94,10 +110,12 @@ export const RuntimeResultSchema = z.object({ state: z.enum(['completed', 'faile
 export const CursorAckSchema = z.object({ projectId: IdSchema, consumer: IdSchema, through: z.number().int().nonnegative() });
 export const CursorResultSchema = z.object({ cursor: z.number().int().nonnegative() });
 export const ArchiveSyncResultSchema = z.object({ imported: z.number().int().nonnegative(), bindings: z.number().int().nonnegative(), errors: z.array(z.string()) });
+export const HistoryAdoptResultSchema = z.object({ binding: SessionBindingSchema, sync: ArchiveSyncResultSchema });
+export type HistoryAdoptResult = z.infer<typeof HistoryAdoptResultSchema>;
 export const OkSchema = z.object({ ok: z.literal(true) });
 export const TokenInputSchema = z.object({ subjectId: IdSchema, projectIds: z.array(IdSchema), label: z.string().trim().min(1).max(160) });
 export const TokenResponseSchema = z.object({ id: IdSchema, token: z.string().min(32) });
-export const schemas = { AttachmentInput:AttachmentInputSchema,Attachment:AttachmentSchema,SocialStatus: SocialStatusSchema, WeChatLogin: WeChatLoginSchema, WeChatPoll: WeChatPollSchema, ResourceUpdate: ResourceUpdateSchema, RuntimeTask: RuntimeTaskSchema, RuntimeResult: RuntimeResultSchema, CursorAck: CursorAckSchema, CursorResult: CursorResultSchema, ArchiveSyncResult: ArchiveSyncResultSchema, Ok: OkSchema, TokenInput: TokenInputSchema, TokenResponse: TokenResponseSchema, ResourceInput: ResourceInputSchema, ResourcePatch: ResourcePatchSchema, Resource: ResourceSchema, Principal: PrincipalSchema, SessionBindingInput: SessionBindingInputSchema, SessionBinding: SessionBindingSchema, ContextItem: ContextItemSchema, ContextPage: ContextPageSchema, SearchQuery: SearchQuerySchema, SearchHit: SearchHitSchema, SearchResult: SearchResultSchema, RunInput: RunInputSchema, Run: RunSchema, ArchivePart: ArchivePartSchema, ArchiveExchange: ArchiveExchangeSchema, SocialInput: SocialInputSchema, SocialBindingInput: SocialBindingInputSchema, ApiError: ErrorSchema, Health: HealthSchema };
+export const schemas = { NativeHistoryAdoptInput: NativeHistoryAdoptInputSchema, MagpieContextHit: MagpieContextHitSchema, MagpieContextSearch: MagpieContextSearchSchema, MagpieContextReadInput: MagpieContextReadInputSchema, MagpieContextRead: MagpieContextReadSchema, HistorySession: HistorySessionSchema, HistoryInventory: HistoryInventorySchema, HistoryAdoptInput: HistoryAdoptInputSchema, HistoryAdoptResult: HistoryAdoptResultSchema, TerminalOpenInput:TerminalOpenInputSchema,TerminalSession:TerminalSessionSchema,TerminalFrame:TerminalFrameSchema,TerminalCommand:TerminalCommandSchema,TerminalInput:TerminalInputSchema,TerminalPage:TerminalPageSchema,TerminalTask:TerminalTaskSchema,TerminalExchange:TerminalExchangeSchema,TerminalExchangeResult:TerminalExchangeResultSchema,TelegramCredentialInput:TelegramCredentialInputSchema,EmbeddingStatus:EmbeddingStatusSchema,ReindexResult:ReindexResultSchema,AttachmentInput:AttachmentInputSchema,Attachment:AttachmentSchema,SocialStatus: SocialStatusSchema, WeChatLogin: WeChatLoginSchema, WeChatPoll: WeChatPollSchema, ResourceUpdate: ResourceUpdateSchema, RuntimeTask: RuntimeTaskSchema, RuntimeResult: RuntimeResultSchema, CursorAck: CursorAckSchema, CursorResult: CursorResultSchema, ArchiveSyncResult: ArchiveSyncResultSchema, Ok: OkSchema, TokenInput: TokenInputSchema, TokenResponse: TokenResponseSchema, ResourceInput: ResourceInputSchema, ResourcePatch: ResourcePatchSchema, Resource: ResourceSchema, Principal: PrincipalSchema, SessionBindingInput: SessionBindingInputSchema, SessionBinding: SessionBindingSchema, ContextItem: ContextItemSchema, ContextPage: ContextPageSchema, SearchQuery: SearchQuerySchema, SearchHit: SearchHitSchema, SearchResult: SearchResultSchema, RunInput: RunInputSchema, Run: RunSchema, ArchivePart: ArchivePartSchema, ArchiveExchange: ArchiveExchangeSchema, SocialInput: SocialInputSchema, SocialExecution: SocialExecutionSchema, SocialBindingInput: SocialBindingInputSchema, ApiError: ErrorSchema, Health: HealthSchema };
 export type AttachmentInput=z.infer<typeof AttachmentInputSchema>;
 export type Attachment=z.infer<typeof AttachmentSchema>;
 export type ResourceKind = z.infer<typeof ResourceKindSchema>;
@@ -119,6 +137,7 @@ export type ArchivePart = z.infer<typeof ArchivePartSchema>;
 export type ArchiveExchange = z.infer<typeof ArchiveExchangeSchema>;
 export type SocialInput = z.infer<typeof SocialInputSchema>;
 export type SocialBindingInput = z.infer<typeof SocialBindingInputSchema>;
+export type SocialExecution = z.infer<typeof SocialExecutionSchema>;
 export type Health = z.infer<typeof HealthSchema>;
 export type RuntimeTask = z.infer<typeof RuntimeTaskSchema>;
 export type RuntimeResult = z.infer<typeof RuntimeResultSchema>;

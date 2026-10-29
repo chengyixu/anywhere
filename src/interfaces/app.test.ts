@@ -65,7 +65,8 @@ test('Hono REST authenticates, validates shared DTOs, preserves store errors and
   assert.equal((await request('/tokens/token-id', { method: 'DELETE', headers: { authorization: 'Bearer admin-token' } })).status, 200); assert.deepEqual(f.revoked, ['token-id']);
   const accepted = await request('/runs', json({ projectId: 'project', threadId: 'thread', requestId: 'r', input: 'input' }));
   assert.equal(accepted.status, 202); assert.equal((await accepted.json() as any).state, 'queued');
-  assert.equal((await request('/runs', json({ projectId: 'project', threadId: 'thread', requestId: 'r', input: 'input', mode: 'work' }))).status, 400);
+  assert.equal((await request('/runs', json({ projectId: 'project', threadId: 'thread', requestId: 'work', input: 'input', mode: 'work' }))).status, 202);
+  assert.equal((await request('/runs', json({ projectId: 'project', threadId: 'thread', requestId: 'attach', input: 'input', mode: 'attach' }))).status, 400);
   assert.equal((await request('/archive/sync', json({}))).status, 503);
 });
 

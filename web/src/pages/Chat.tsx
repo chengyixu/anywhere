@@ -14,9 +14,24 @@ import {
   confirmsRun,
   errorMessage,
 } from '../shared/api.js';
-import { dateTime, Empty, Field, Notice } from '../ui.js';
+import { dateTime, Dialog, Empty, Field, Notice } from '../ui.js';
+import {Terminal} from './Terminal.js';
 
 const active = (run: Run) => run.state === 'running' || run.state === 'queued';
+const historicalFileLimit = 40;
+type HistoricalFile = { attachment: Attachment; error?: never } | { attachment?: never; error: string };
+function AttachmentDetails({ attachment }: { attachment: Attachment }) {
+  const extraction = attachment.extractionInfo;
+  const methods = { utf8: 'UTF-8', pdf: 'PDF', ocr: 'OCR', speech: 'Speech' } as const;
+  return <>
+    <small>{attachment.mimeType} · {(attachment.size / 1024).toFixed(1)} KiB</small>
+    <small>{attachment.extraction === 'text' ? 'Text extracted' : 'Stored original; content extraction unavailable'}</small>
+    {extraction && <>
+      <small>{methods[extraction.method]} extraction{extraction.truncated ? ' · Extracted text truncated' : ''}</small>
+      {extraction.notice && <small>{extraction.notice}</small>}
+    </>}
+  </>;
+}
 export function Chat({
   api,
   resources,
@@ -30,6 +45,8 @@ export function Chat({
   thread: Resource;
   visible: boolean;
 }) {
+  const [showTerminal,setShowTerminal]=useState(false);
+  useEffect(()=>{if(!visible)setShowTerminal(false);},[visible]);
   const [runs, setRuns] = useState<Run[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -45,6 +62,14 @@ export function Chat({
   const [checking, setChecking] = useState(false);
   const [notice, setNotice] = useState('');
   const [streamNotice, setStreamNotice] = useState('');
+  const [historicalFiles, setHistoricalFiles] = useState<Record<string, HistoricalFile>>({});
+  const historyCache = useRef(new Map<string, HistoricalFile>());
+  const [historyRetry, setHistoryRetry] = useState(0);
+  const [requestedHistoricalIds, setRequestedHistoricalIds] = useState<string[]>([]);
+  const [downloads, setDownloads] = useState<Record<string, boolean>>({});
+  const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>({});
+  const downloadRequests = useRef(new Map<string, AbortController>());
+  const blobUrls = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const alive = useRef(true);
   function upsert(run: Run) {
     setRuns((previous) =>
@@ -75,6 +100,104 @@ export function Chat({
   useEffect(() => {
     if (visible) void load();
   }, [api, thread.id, visible]);
+  useEffect(() => {
+    historyCache.current.clear();
+    setHistoricalFiles({});
+    setRequestedHistoricalIds([]);
+    setDownloadErrors({});
+  }, [api, project.id, thread.id]);
+  const allHistoricalIds = [...new Set(runs
+    .filter(run => run.projectId === project.id && run.threadId === thread.id)
+    .flatMap(run => run.attachmentIds ?? []))];
+  const visibleHistoricalIds = [...new Set([
+    ...allHistoricalIds.slice(-historicalFileLimit),
+    ...requestedHistoricalIds.filter(id => allHistoricalIds.includes(id)),
+  ])].slice(-historicalFileLimit);
+  const historicalIds = JSON.stringify(visibleHistoricalIds);
+  useEffect(() => {
+    if (!visible) return;
+    const controller = new AbortController();
+    const ids: string[] = JSON.parse(historicalIds);
+    const retained = new Set(ids);
+    for (const id of historyCache.current.keys())
+      if (!retained.has(id)) historyCache.current.delete(id);
+    setHistoricalFiles(Object.fromEntries(historyCache.current));
+    const scope = { projectId: project.id, threadId: thread.id };
+    async function hydrate() {
+      // Keep historical metadata requests sequential; original bytes load only on a download click.
+      for (const id of ids) {
+        if (controller.signal.aborted) return;
+        if (historyCache.current.has(id)) continue;
+        let value: HistoricalFile;
+        try {
+          value = { attachment: await api.attachment(scope, id, controller.signal) };
+        } catch (cause) {
+          if (controller.signal.aborted) return;
+          value = { error: errorMessage(cause) };
+        }
+        if (controller.signal.aborted) return;
+        historyCache.current.set(id, value);
+        setHistoricalFiles(previous => ({ ...previous, [id]: value }));
+      }
+    }
+    void hydrate();
+    return () => controller.abort();
+  }, [api, project.id, thread.id, visible, historicalIds, historyRetry]);
+  useEffect(() => {
+    setDownloads({});
+    return () => {
+      for (const controller of downloadRequests.current.values()) controller.abort();
+      downloadRequests.current.clear();
+      for (const [url, timer] of blobUrls.current) {
+        clearTimeout(timer);
+        URL.revokeObjectURL(url);
+      }
+      blobUrls.current.clear();
+    };
+  }, [api, visible]);
+  function retryHistoricalFile(id: string) {
+    historyCache.current.delete(id);
+    setHistoricalFiles(previous => {
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+    setHistoryRetry(previous => previous + 1);
+  }
+  async function download(attachment: Attachment) {
+    if (downloadRequests.current.has(attachment.id)) return;
+    const controller = new AbortController();
+    downloadRequests.current.set(attachment.id, controller);
+    setDownloads(previous => ({ ...previous, [attachment.id]: true }));
+    setDownloadErrors(previous => ({ ...previous, [attachment.id]: '' }));
+    try {
+      const blob = await api.downloadAttachment(attachment.id, controller.signal);
+      if (controller.signal.aborted || !alive.current) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = attachment.name;
+      try {
+        document.body.append(link);
+        link.click();
+      } finally {
+        link.remove();
+        const timer = setTimeout(() => {
+          URL.revokeObjectURL(url);
+          blobUrls.current.delete(url);
+        }, 1000);
+        blobUrls.current.set(url, timer);
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted && alive.current)
+        setDownloadErrors(previous => ({ ...previous, [attachment.id]: errorMessage(cause) }));
+    } finally {
+      if (downloadRequests.current.get(attachment.id) === controller) {
+        downloadRequests.current.delete(attachment.id);
+        if (alive.current) setDownloads(previous => ({ ...previous, [attachment.id]: false }));
+      }
+    }
+  }
   const activeIds = runs
     .filter(active)
     .map((run) => run.id)
@@ -155,6 +278,7 @@ export function Chat({
     );
   });
   const selectedTarget = sources.find((value) => value.id === targetId);
+  const targetUnavailable = mode === 'attach' ? !selectedTarget : mode === 'work' && !!targetId && !selectedTarget;
   const attachmentIds = attachments.map(value => value.id);
   const canAddAttachment = RunInputSchema.shape.attachmentIds.safeParse([
     ...attachmentIds, 'upload',
@@ -198,7 +322,7 @@ export function Chat({
       uploadLock.current ||
       pending ||
       !input.trim() ||
-      (mode !== 'discuss' && !selectedTarget)
+      targetUnavailable
     )
       return;
     setBusy(true);
@@ -210,7 +334,7 @@ export function Chat({
       input: input.trim(),
       mode,
       requestId: crypto.randomUUID(),
-      ...(mode !== 'discuss' ? { targetId } : {}),
+      ...(mode !== 'discuss' && targetId ? { targetId } : {}),
       ...(attachmentIds.length ? { attachmentIds } : {}),
     };
     try {
@@ -282,8 +406,9 @@ export function Chat({
           <span className="eyebrow">{project.name}</span>
           <h2>{thread.name}</h2>
         </div>
-        <span className="badge">Hosted Pi</span>
+        <div><button className="secondary" onClick={()=>setShowTerminal(true)}>Open terminal</button><span className="badge">Hosted Pi</span></div>
       </div>
+      {showTerminal&&<Dialog title="Native terminal" onClose={()=>setShowTerminal(false)}><Terminal api={api} resources={resources} project={project} thread={thread}/></Dialog>}
       <div className="conversation">
         {loading ? (
           <div role="status" className="loading-lines">
@@ -308,12 +433,52 @@ export function Chat({
                     </time>
                   </div>
                   <div className="message-body">{run.input}</div>
+                  {!!run.attachmentIds?.length && (
+                    <ul className="attachment-list" aria-label="Run attachments">
+                      {run.attachmentIds.map(id => {
+                        const requested = visibleHistoricalIds.includes(id);
+                        const file = requested ? historicalFiles[id] : undefined;
+                        return <li key={id}>
+                          <div>
+                            {!requested ? <>
+                              <strong>Stored attachment</strong>
+                              <small>Load file details to view or download.</small>
+                            </> : file?.attachment ? <>
+                              <strong>{file.attachment.name}</strong>
+                              <AttachmentDetails attachment={file.attachment} />
+                              {downloadErrors[id] && <small role="alert">Download failed. {downloadErrors[id]}</small>}
+                            </> : file?.error ? <>
+                              <strong>File unavailable</strong>
+                              <small>{file.error}</small>
+                            </> : <span role="status">Loading stored file…</span>}
+                          </div>
+                          {!requested ? <button
+                            type="button"
+                            className="quiet"
+                            aria-label={`Load file ${id}`}
+                            onClick={() => setRequestedHistoricalIds(previous => [...previous.filter(value => value !== id), id].slice(-historicalFileLimit))}
+                          >Load file</button> : file?.attachment ? <button
+                            type="button"
+                            className="quiet"
+                            aria-label={`Download ${file.attachment.name}`}
+                            disabled={downloads[id]}
+                            onClick={() => void download(file.attachment!)}
+                          >{downloads[id] ? 'Downloading…' : 'Download'}</button> : file?.error ? <button
+                            type="button"
+                            className="quiet"
+                            aria-label={`Retry file ${id}`}
+                            onClick={() => retryHistoricalFile(id)}
+                          >Retry</button> : null}
+                        </li>;
+                      })}
+                    </ul>
+                  )}
                 </div>
                 <div className="message assistant-message">
                   <div className="message-meta">
                     <strong>
-                      {run.mode === 'discuss'
-                        ? 'Pi'
+                      {!run.targetId
+                        ? 'Hosted Pi'
                         : (resources.find((value) => value.id === run.targetId)
                             ?.name ?? 'Native runtime')}
                     </strong>
@@ -404,21 +569,24 @@ export function Chat({
           </div>
           <span className="subtle">
             {mode === 'discuss'
-              ? 'Hosted Pi conversation'
-              : 'Explicit native runtime'}
+              ? 'Answer using memory fetched from the core'
+              : mode === 'work'
+                ? 'Execute using memory fetched from the core'
+                : 'Send a prompt to a native session'}
           </span>
         </div>
         {mode !== 'discuss' && (
           <Field
             label="Runtime target"
-            help="Registered capability only. Live availability is confirmed by the connector when it claims the request."
+            help={mode === 'work' ? 'Work runs on hosted Pi by default. Optionally choose a native runtime; its connector must be online.' : 'Choose a registered native session. Live availability is confirmed by its connector.'}
           >
             <select
-              value={selectedTarget?.id ?? ''}
+              value={targetId}
               onChange={(event) => setTargetId(event.target.value)}
               disabled={busy || !!pending}
             >
-              <option value="">Choose a registered source</option>
+              <option value="">{mode === 'work' ? 'Hosted Pi (cloud default)' : 'Choose a registered source'}</option>
+              {targetId && !selectedTarget && <option value={targetId} disabled>Selected native target unavailable</option>}
               {sources.map((value) => (
                 <option key={value.id} value={value.id}>
                   {value.name}
@@ -429,14 +597,14 @@ export function Chat({
         )}
         {mode === 'attach' && (
           <p className="mode-help">
-            Attach sends a prompt to the selected native session. An interactive
-            terminal surface is unavailable in this web client.
+            Attach sends a prompt to the selected native session. Use Open terminal
+            for live viewing and keyboard control.
           </p>
         )}
-        {mode === 'work' && sources.length === 0 && (
+        {mode === 'attach' && sources.length === 0 && (
           <Notice>
-            No enabled sources advertise runtime.prompt. Add a source in
-            Settings before requesting native work.
+            No enabled native sessions advertise terminal.attach. Register a source
+            in Settings to use Attach.
           </Notice>
         )}
         <Field label="Message">
@@ -446,7 +614,9 @@ export function Chat({
             placeholder={
               mode === 'discuss'
                 ? 'Ask a question or add an idea…'
-                : 'Describe work for the selected runtime…'
+                : mode === 'work'
+                  ? 'Describe work to execute…'
+                  : 'Send a prompt to the selected native session…'
             }
             value={input}
             onChange={(event) => setInput(event.target.value)}
@@ -483,8 +653,7 @@ export function Chat({
               <li key={attachment.id}>
                 <div>
                   <strong>{attachment.name}</strong>
-                  <small>{attachment.mimeType} · {(attachment.size / 1024).toFixed(1)} KiB</small>
-                  <small>{attachment.extraction === 'text' ? 'Text extracted' : 'Stored original; content extraction unavailable'}</small>
+                  <AttachmentDetails attachment={attachment} />
                 </div>
                 <button
                   type="button"
@@ -499,7 +668,7 @@ export function Chat({
         )}
         <div className="composer-footer">
           <small>
-            Text files add evidence to the prompt. Images, PDFs and audio are stored without content extraction. Voice recording is unavailable.
+            Files retain their originals. Available extracted text adds evidence to the prompt; extraction status is shown for each file. Voice recording is unavailable.
           </small>
           <button
             className="primary"
@@ -509,7 +678,7 @@ export function Chat({
               uploading ||
               !!pending ||
               !input.trim() ||
-              (mode !== 'discuss' && !selectedTarget)
+              targetUnavailable
             }
           >
             {busy ? 'Sending…' : 'Send message'}{' '}

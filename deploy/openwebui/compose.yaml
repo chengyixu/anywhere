@@ -1,0 +1,68 @@
+{
+  "name": "anywhere-openwebui",
+  "services": {
+    "openwebui": {
+      "image": "ghcr.io/open-webui/open-webui:v0.12.4@sha256:c5354e4a8e83ae6e0c75521c494e7ca0e66ccd88421dcd625d618518cab181f1",
+      "platform": "linux/amd64",
+      "network_mode": "host",
+      "env_file": [{"path": "${OPENWEBUI_PRIVATE_ENV:-/opt/openwebui/private/private.env}", "format": "raw"}],
+      "environment": {
+        "HOST": "127.0.0.1",
+        "PORT": "4880",
+        "FORWARDED_ALLOW_IPS": "127.0.0.1",
+        "WEBUI_URL": "https://openwebui.example.com",
+        "CORS_ALLOW_ORIGIN": "https://openwebui.example.com",
+        "WEBUI_AUTH": "true",
+        "ENABLE_PERSISTENT_CONFIG": "false",
+        "ENABLE_SIGNUP": "false",
+        "ENABLE_LOGIN_FORM": "true",
+        "ENABLE_INITIAL_ADMIN_SIGNUP": "false",
+        "WEBUI_AUTH_COOKIE_SECURE": "true",
+        "WEBUI_SESSION_COOKIE_SECURE": "true",
+        "WEBUI_AUTH_COOKIE_SAME_SITE": "lax",
+        "ENABLE_OLLAMA_API": "false",
+        "ENABLE_OPENAI_API": "false",
+        "ENABLE_DIRECT_CONNECTIONS": "false",
+        "ENABLE_DIRECT_INTEGRATIONS": "false",
+        "ENABLE_TITLE_GENERATION": "false",
+        "ENABLE_TAGS_GENERATION": "false",
+        "ENABLE_FOLLOW_UP_GENERATION": "false",
+        "ENABLE_SEARCH_QUERY_GENERATION": "false",
+        "ENABLE_RETRIEVAL_QUERY_GENERATION": "false",
+        "ENABLE_AUTOCOMPLETE_GENERATION": "false",
+        "ENABLE_VERSION_UPDATE_CHECK": "false",
+        "ENABLE_TOOLS": "false",
+        "ENABLE_TOOL_SERVERS": "false",
+        "ENABLE_FUNCTIONS": "true",
+        "ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS": "false",
+        "DEFAULT_MODELS": "anywhere.discuss",
+        "WHISPER_MODEL": "base",
+        "WHISPER_MODEL_AUTO_UPDATE": "false",
+        "OFFLINE_MODE": "true",
+        "AUDIO_STT_ENGINE": "",
+        "AUDIO_TTS_ENGINE": "",
+        "AUDIO_REALTIME_ENABLED": "false",
+        "ENABLE_VOICE_MODE_PROMPT": "false",
+        "ANYWHERE_OPENWEBUI_CONFIG": "/run/secrets/anywhere.json"
+      },
+      "volumes": [
+        {"type": "bind", "source": "/opt/openwebui/data", "target": "/app/backend/data", "bind": {"create_host_path": false}},
+        {"type": "bind", "source": "/opt/openwebui/private/anywhere.json", "target": "/run/secrets/anywhere.json", "read_only": true, "bind": {"create_host_path": false}},
+        {"type": "bind", "source": "/opt/openwebui/private/schemas.json", "target": "/run/anywhere/schemas.json", "read_only": true, "bind": {"create_host_path": false}}
+      ],
+      "restart": "unless-stopped",
+      "init": true,
+      "stop_grace_period": "60s",
+      "mem_limit": "3g",
+      "cpus": 2,
+      "pids_limit": 512,
+      "cap_drop": ["ALL"],
+      "security_opt": ["no-new-privileges:true"],
+      "healthcheck": {
+        "test": ["CMD", "python", "-I", "-c", "import json,urllib.request; r=urllib.request.urlopen('http://127.0.0.1:4880/health',timeout=4); assert r.status==200 and json.load(r)['status'] is True"],
+        "interval": "20s", "timeout": "6s", "retries": 6, "start_period": "180s"
+      },
+      "logging": {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}}
+    }
+  }
+}

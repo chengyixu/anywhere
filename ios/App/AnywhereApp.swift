@@ -30,7 +30,7 @@ struct ConnectedView: View {
                 .tabItem { Label("Projects", systemImage: "square.stack.3d.up") }
             SearchView(api: registry.api, registry: registry)
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
-            RegistryView(registry: registry, isAdmin: session.principal?.admin == true)
+            RegistryView(registry: registry, principal: session.principal)
                 .tabItem { Label("Registry", systemImage: "server.rack") }
             SettingsView(session: session, api: registry.api)
                 .tabItem { Label("Settings", systemImage: "gearshape") }

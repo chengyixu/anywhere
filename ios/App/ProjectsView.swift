@@ -1,5 +1,6 @@
 import SwiftUI
 import AnywhereCore
+import UniformTypeIdentifiers
 
 struct ProjectsView: View {
     let session: AppSession
@@ -47,7 +48,7 @@ struct ThreadsView: View {
                 } label: { ResourceRow(resource: thread) }
             }
             if registry.threads(projectID: project.id).isEmpty {
-                ContentUnavailableView("No conversations", systemImage: "bubble.left.and.bubble.right", description: Text(session.principal?.admin == true ? "Start a thread to discuss ideas or send work to a registered runtime." : "Ask your administrator to create a thread in this project."))
+                ContentUnavailableView("No conversations", systemImage: "bubble.left.and.bubble.right", description: Text(session.principal?.admin == true ? "Start a thread to discuss ideas or execute work with shared core memory." : "Ask your administrator to create a thread in this project."))
             }
         }
         .navigationTitle(project.name)
@@ -99,17 +100,34 @@ struct ConversationView: View {
     @State private var showFileImporter = false
     @State private var fileImportError: String?
     @State private var cancelRun: Run?
+    @State private var attachmentHistory: AttachmentHistory?
+    @State private var downloadedFile: AttachmentDocument?
+    @State private var downloadedName = ""
+    @State private var downloadedType = UTType.data
+    @State private var showExport = false
+    @State private var showTerminal = false
     private var targets: [Resource] { ResourceSelection.runtimeTargets(registry.resources, projectID: project.id, mode: mode) }
+    private var targetUnavailable: Bool { (mode == "attach" || (mode == "work" && !target.isEmpty)) && !targets.contains(where: { $0.id == target }) }
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
                 Label(project.name, systemImage: "square.stack.3d.up")
                     .font(.caption).foregroundStyle(.secondary)
                 if conversation.runs.isEmpty && !conversation.isRefreshing {
-                    ContentUnavailableView("Start a conversation", systemImage: "bubble.left.and.bubble.right", description: Text("Discuss with hosted Pi, or explicitly choose a native runtime for work."))
+                    ContentUnavailableView("Start a conversation", systemImage: "bubble.left.and.bubble.right", description: Text("Discuss answers with memory fetched from the core. Work executes with the same memory on hosted Pi by default."))
                 }
                 ForEach(conversation.runs, id: \.id) { run in
                     RunView(run: run) { cancelRun = run }
+                    if let attachmentHistory {
+                        ForEach(run.attachmentIds ?? [], id: \.self) { id in
+                            AttachmentHistoryCard(id: id, history: attachmentHistory) { file in
+                                downloadedFile = AttachmentDocument(bytes: file.bytes)
+                                downloadedName = file.name
+                                downloadedType = UTType(mimeType: file.mimeType) ?? .data
+                                showExport = true
+                            }
+                        }
+                    }
                 }
                 if let error = conversation.error { ErrorNotice(text: error) }
                 if conversation.hasUnconfirmedSubmission {
@@ -119,15 +137,20 @@ struct ConversationView: View {
             }
             .padding()
         }
+        .sheet(isPresented: $showTerminal) { NavigationStack { TerminalScreen(registry: registry, project: project, thread: thread) } }
         .refreshable { await conversation.refresh() }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .toolbar {
+            ToolbarItem(placement: .secondaryAction) {
+                Button { showTerminal = true } label: { Label("Open terminal", systemImage: "terminal") }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button { Task { await conversation.refresh() } } label: { Label("Refresh runs", systemImage: "arrow.clockwise") }
             }
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
+            if attachmentHistory == nil { attachmentHistory = AttachmentHistory(api: registry.api, projectID: project.id, threadID: thread.id) }
             await conversation.refresh()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(conversation.isPollingNeeded ? 2 : 10)) }
@@ -147,6 +170,10 @@ struct ConversationView: View {
             case .failure(let error): fileImportError = error.localizedDescription
             }
         }
+        .fileExporter(isPresented: $showExport, document: downloadedFile, contentType: downloadedType, defaultFilename: downloadedName) { result in
+            if case .failure(let error) = result { fileImportError = error.localizedDescription }
+            downloadedFile = nil
+        }
         .confirmationDialog("Cancel this run?", isPresented: Binding(get: { cancelRun != nil }, set: { if !$0 { cancelRun = nil } }), titleVisibility: .visible) {
             Button("Cancel run", role: .destructive) {
                 if let run = cancelRun { Task { await conversation.cancel(run) } }
@@ -164,7 +191,7 @@ struct ConversationView: View {
                     Image(systemName: "doc")
                     VStack(alignment: .leading, spacing: 3) {
                         Text(attachment.name).font(.callout).lineLimit(2)
-                        Text(attachment.extraction == "text" ? "Text extracted for this message" : "Original file retained. Content extraction is unsupported; its contents will not be analyzed.")
+                        Text(attachment.extractionLabel)
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -182,14 +209,17 @@ struct ConversationView: View {
             }
             .pickerStyle(.menu)
             .disabled(conversation.hasUnconfirmedSubmission || conversation.isSubmitting)
+            Text(mode == "discuss" ? "Answer using memory fetched from the core." : mode == "work" ? "Execute using memory fetched from the core." : "Send a prompt through the selected native session. Use Open terminal for live viewing and keyboard control.")
+                .font(.caption).foregroundStyle(.secondary)
             if mode != "discuss" {
-                Picker("Native runtime", selection: $target) {
-                    Text("Choose a runtime").tag("")
+                Picker("Runtime target", selection: $target) {
+                    Text(mode == "work" ? "Hosted Pi (cloud default)" : "Choose a native runtime").tag("")
+                    if targetUnavailable && !target.isEmpty { Text("Selected native target unavailable").tag(target).disabled(true) }
                     ForEach(targets, id: \.id) { Text($0.name).tag($0.id) }
                 }
-                Text(mode == "attach" ? "Send through the selected native session; its ownership remains with that runtime." : "Explicitly execute work on the selected registered runtime.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if targets.isEmpty { Text("No enabled runtime advertises this capability.").font(.caption).foregroundStyle(.secondary) }
+                .disabled(conversation.hasUnconfirmedSubmission || conversation.isSubmitting)
+                if mode == "work" { Text("Work runs on hosted Pi by default. A native runtime is optional and requires its connector online.").font(.caption).foregroundStyle(.secondary) }
+                if mode == "attach" && targets.isEmpty { Text("No enabled native runtime advertises terminal.attach.").font(.caption).foregroundStyle(.secondary) }
             }
             TextField("Message", text: $conversation.text, axis: .vertical)
                 .lineLimit(2...7).padding(10).background(.background, in: RoundedRectangle(cornerRadius: 12))
@@ -217,12 +247,51 @@ struct ConversationView: View {
                     Task { await conversation.submit(mode: mode, targetID: target.isEmpty ? nil : target) }
                 } label: { Label("Send", systemImage: "arrow.up") }
                 .buttonStyle(.borderedProminent)
-                .disabled(conversation.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || conversation.hasUnconfirmedSubmission || conversation.isSubmitting || conversation.isUploading || showFileImporter || speech.isRecording || (mode != "discuss" && !targets.contains(where: { $0.id == target })) || !thread.enabled || !project.enabled)
+                .disabled(conversation.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || conversation.hasUnconfirmedSubmission || conversation.isSubmitting || conversation.isUploading || showFileImporter || speech.isRecording || targetUnavailable || !thread.enabled || !project.enabled)
                 .accessibilityIdentifier("sendMessage")
             }
         }
         .padding(.horizontal).padding(.vertical, 10).background(.bar)
     }
+}
+
+struct AttachmentHistoryCard: View {
+    let id: String
+    @Bindable var history: AttachmentHistory
+    let export: (AttachmentFile) -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let file = history.metadata[id] {
+                Label(file.name, systemImage: "doc").font(.callout.bold())
+                Text("\(file.mimeType) · \(ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file))")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(file.extractionLabel).font(.caption).foregroundStyle(.secondary)
+                Button("Save original file") {
+                    Task { if let file = await history.download(id: id) { export(file) } }
+                }.disabled(history.loading.contains(id))
+            } else {
+                Label("Attachment", systemImage: "doc")
+                Text(id).font(.caption.monospaced()).textSelection(.enabled)
+                if !history.loading.contains(id) {
+                    Button("Load file details") { Task { await history.load(id: id) } }
+                }
+            }
+            if history.loading.contains(id) { ProgressView("Loading file") }
+            if let error = history.errors[id] { ErrorNotice(text: error) }
+        }
+        .padding().frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .task { await history.load(id: id) }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+struct AttachmentDocument: FileDocument {
+    static let readableContentTypes = [UTType.data]
+    let bytes: Data
+    init(bytes: Data) { self.bytes = bytes }
+    init(configuration: ReadConfiguration) throws { bytes = configuration.file.regularFileContents ?? Data() }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: bytes) }
 }
 
 struct RunView: View {
@@ -238,7 +307,7 @@ struct RunView: View {
             .padding().background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Label(run.mode == "discuss" ? "Hosted Pi" : "Native runtime", systemImage: "sparkle")
+                    Label(run.targetId == nil ? "Hosted Pi" : "Native runtime", systemImage: "sparkle")
                         .font(.caption.bold())
                     Spacer()
                     Text(run.state.capitalized).font(.caption)

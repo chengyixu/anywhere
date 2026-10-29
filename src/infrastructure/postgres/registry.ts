@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
-import { PrincipalSchema, ResourceInputSchema, ResourcePatchSchema, SessionBindingInputSchema, type Principal, type Resource, type ResourceInput, type ResourceKind, type ResourcePatch, type SessionBinding, type SessionBindingInput } from '../../contracts/index.js';
-import { BaseStore, fail, id, now, requireAdmin, requireProject } from './base.js';
+import { HistoryAdoptInputSchema, type HistoryAdoptInput, PrincipalSchema, ResourceInputSchema, ResourcePatchSchema, SessionBindingInputSchema, type Principal, type Resource, type ResourceInput, type ResourceKind, type ResourcePatch, type SessionBinding, type SessionBindingInput } from '../../contracts/index.js';
+import { BaseStore, fail, fingerprint, id, now, requireAdmin, requireProject } from './base.js';
+import { NativeHistoryAdoptInputSchema, type NativeHistoryAdoptInput } from '../../contracts/native-history.js';
 
 function safeConfig(value: unknown): void {
   if (Array.isArray(value)) { value.forEach(safeConfig); return; }
@@ -13,6 +14,7 @@ function safeConfig(value: unknown): void {
 }
 
 export class RegistryStore extends BaseStore {
+  protected async validateResourceUpdate(_c:PoolClient,_p:Principal,_previous:Resource,_resource:Resource):Promise<void>{}
   async authenticate(tokenHash: string): Promise<Principal | null> {
     return this.tx(async c => {
       const rows = await c.query<{id:string;principal: Principal}>('SELECT id,principal FROM tokens WHERE hash=$1 AND revoked=false', [tokenHash]);
@@ -136,6 +138,7 @@ export class RegistryStore extends BaseStore {
       if (previous.revision !== revision) fail('REVISION_CONFLICT', 'Resource revision has changed', 409);
       const resource = { ...previous,...patch,revision: previous.revision+1,updatedAt: now() };
       await this.validateParent(c,principal,resource,resourceId);
+      await this.validateResourceUpdate(c,principal,previous,resource);
       if (previous.parentId !== resource.parentId) {
         const bound = await c.query('SELECT 1 FROM bindings WHERE thread_id=$1 UNION ALL SELECT 1 FROM runs WHERE thread_id=$1 UNION ALL SELECT 1 FROM social_routes WHERE thread_id=$1 LIMIT 1', [resourceId]);
         if (bound.rowCount) fail('PARENT_CONFLICT', 'A thread with evidence or runs cannot change projects', 409);
@@ -167,6 +170,110 @@ export class RegistryStore extends BaseStore {
       const existing = result.rows[0]!.data;
       if (existing.projectId !== input.projectId || existing.threadId !== input.threadId) fail('BINDING_CONFLICT', 'Native session is already bound to another thread', 409);
       return existing;
+    });
+  }
+  /** Bind an explicitly selected, reader-validated gateway identity without allocating a replacement. */
+  async adoptHistoryBinding(principal: Principal, value: HistoryAdoptInput): Promise<SessionBinding> {
+    requireAdmin(principal);
+    const input = HistoryAdoptInputSchema.parse(value);
+    return this.tx(async c => {
+      if (principal.grantId) {
+        const grant = (await c.query<{principal:Principal}>('SELECT principal FROM tokens WHERE id=$1 AND revoked=false FOR SHARE', [principal.grantId])).rows[0]?.principal;
+        if (!grant?.admin || grant.ownerId !== principal.ownerId || grant.subjectId !== principal.subjectId) fail('FORBIDDEN', 'Administrator grant is no longer authorized', 403);
+      }
+      const subject = await c.query('SELECT id FROM resources WHERE id=$1 AND owner_id=$2', [principal.subjectId, principal.ownerId]);
+      if (subject.rowCount) await this.activeAncestry(c, principal, principal.subjectId);
+      // Resource edits and removals cannot change the selected grants during admission.
+      await this.projectThread(c, principal, input.projectId, input.threadId);
+      const source = await this.resource(c, principal, input.sourceId, true);
+      if (source.kind !== 'source' || !source.enabled) fail('RESOURCE_DISABLED', 'Enabled source required', 403);
+      if (source.config.projectId !== undefined && source.config.projectId !== input.projectId) fail('FORBIDDEN', 'Source project grant does not match the selected project', 403);
+      if (source.parentId) {
+        const parent = await this.resource(c, principal, source.parentId, true);
+        if (parent.kind === 'project' && parent.id !== input.projectId) fail('FORBIDDEN', 'Source belongs to another project', 403);
+      }
+      await this.resource(c, principal, input.projectId, true);
+      await this.resource(c, principal, input.threadId, true);
+      await this.projectThread(c, principal, input.projectId, input.threadId);
+      await this.activeAncestry(c, principal, source.id);
+      return this.insertHistoryBinding(c, principal, input);
+    });
+  }
+  private async insertHistoryBinding(c: PoolClient, principal: Principal, input: HistoryAdoptInput): Promise<SessionBinding> {
+    const binding: SessionBinding = { id: id(), ownerId: principal.ownerId, sourceId: input.sourceId, projectId: input.projectId, threadId: input.threadId, agent: input.agent, nativeSessionId: input.sessionId, gatewaySessionId: input.sessionId, createdAt: now() };
+    const inserted = await c.query('INSERT INTO bindings(id,owner_id,source_id,project_id,thread_id,agent,native_session_id,gateway_session_id,data) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING RETURNING data', [binding.id,binding.ownerId,binding.sourceId,binding.projectId,binding.threadId,binding.agent,binding.nativeSessionId,binding.gatewaySessionId,binding]);
+    if (inserted.rowCount) return binding;
+    const previous = await c.query<{data:SessionBinding}>('SELECT data FROM bindings WHERE gateway_session_id=$1 OR (owner_id=$2 AND source_id=$3 AND agent=$4 AND native_session_id=$1)', [input.sessionId,principal.ownerId,input.sourceId,input.agent]);
+    const existing = previous.rows[0]?.data;
+    if (previous.rows.length !== 1 || !existing || existing.ownerId !== principal.ownerId || existing.sourceId !== input.sourceId || existing.projectId !== input.projectId || existing.threadId !== input.threadId || existing.agent !== input.agent || existing.nativeSessionId !== input.sessionId || existing.gatewaySessionId !== input.sessionId) {
+      return fail('BINDING_CONFLICT', 'Session identity is already bound to another scope', 409);
+    }
+    return existing;
+  }
+  private async lockNativeHistoryAncestry(c: PoolClient, principal: Principal, resourceId: string): Promise<Resource> {
+    const seen = new Set<string>(); let current: string | undefined = resourceId; let first: Resource | undefined;
+    while (current) {
+      if (seen.has(current) || seen.size >= 256) fail('INVALID_PARENT', 'Resource parent cycle');
+      seen.add(current);
+      const resource = await this.resource(c, principal, current, true);
+      if (!resource.enabled) fail('RESOURCE_DISABLED', 'Resource or parent is disabled', 403);
+      first ??= resource; current = resource.parentId;
+    }
+    return first!;
+  }
+  private async nativeHistoryGrant(c: PoolClient, principal: Principal, sourceId: string, lock = false): Promise<Principal> {
+    if (principal.subjectId !== sourceId || !principal.grantId) return fail('FORBIDDEN', 'Source identity grant required', 403);
+    const live = (await c.query<{principal: Principal}>('SELECT principal FROM tokens WHERE id=$1 AND revoked=false' + (lock ? ' FOR SHARE' : ''), [principal.grantId])).rows[0]?.principal;
+    if (!live || live.ownerId !== principal.ownerId || live.subjectId !== sourceId || live.admin !== principal.admin) return fail('FORBIDDEN', 'Source grant is no longer authorized', 403);
+    return live;
+  }
+  private async nativeHistoryScope(c: PoolClient, principal: Principal, sourceId: string, nativeWorkspaceId: string): Promise<{ projectId: string }> {
+    const live = await this.nativeHistoryGrant(c, principal, sourceId);
+    // Lock resources before tokens, matching removal's lock order and fencing registration edits.
+    await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`resources:${principal.ownerId}`]);
+    const source = await this.lockNativeHistoryAncestry(c, live, sourceId);
+    if (source.kind !== 'source') fail('FORBIDDEN', 'Source identity grant required', 403);
+    const rows = await c.query<{data: Resource}>("SELECT data FROM resources WHERE owner_id=$1 AND kind='workspace' AND data->'config'->>'sourceId'=$2 AND data->'config'->>'nativeWorkspaceId'=$3 AND data->'config'->>'removed' IS DISTINCT FROM 'true' ORDER BY id FOR UPDATE", [principal.ownerId, sourceId, nativeWorkspaceId]);
+    if (!rows.rowCount) fail('NATIVE_WORKSPACE_NOT_FOUND', 'An existing source workspace registration is required', 404);
+    const parents = new Set(rows.rows.map(row => row.data.parentId));
+    if (parents.size !== 1 || parents.has(undefined)) fail('NATIVE_WORKSPACE_CONFLICT', 'Native workspace registration must identify one project', 409);
+    const projectId = rows.rows[0]!.data.parentId!;
+    for (const row of rows.rows) await this.lockNativeHistoryAncestry(c, live, row.data.id);
+    const current = await this.nativeHistoryGrant(c, principal, sourceId, true);
+    if (!current.projectIds.includes(projectId) || !principal.projectIds.includes(projectId)) fail('FORBIDDEN', 'Source project grant required', 403);
+    const project = await this.lockNativeHistoryAncestry(c, live, projectId);
+    if (project.kind !== 'project') fail('FORBIDDEN', 'Native workspace must be registered to a project', 403);
+    if (source.config.projectId !== undefined && source.config.projectId !== projectId) fail('FORBIDDEN', 'Source project grant does not match the registered project', 403);
+    if (source.parentId) {
+      const parent = await this.resource(c, live, source.parentId);
+      if (parent.kind === 'project' && parent.id !== projectId) fail('FORBIDDEN', 'Source belongs to another project', 403);
+    }
+    return { projectId };
+  }
+  async resolveNativeHistoryScope(principal: Principal, sourceId: string, nativeWorkspaceId: string): Promise<{ projectId: string }> {
+    return this.tx(c => this.nativeHistoryScope(c, principal, sourceId, nativeWorkspaceId));
+  }
+  /** Narrow source admission; project and thread are never chosen by a connector. */
+  async adoptNativeHistoryBinding(principal: Principal, sourceId: string, value: NativeHistoryAdoptInput, expectedProjectId: string): Promise<SessionBinding> {
+    const input = NativeHistoryAdoptInputSchema.parse(value);
+    return this.tx(async c => {
+      const { projectId } = await this.nativeHistoryScope(c, principal, sourceId, input.nativeWorkspaceId);
+      if (projectId !== expectedProjectId) fail('NATIVE_WORKSPACE_CONFLICT', 'Native workspace project changed during admission', 409);
+      await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`history:${input.sessionId}`]);
+      const previous = await c.query<{data: SessionBinding}>('SELECT data FROM bindings WHERE gateway_session_id=$1 OR (owner_id=$2 AND source_id=$3 AND agent=$4 AND native_session_id=$1) FOR UPDATE', [input.sessionId, principal.ownerId, sourceId, input.agent]);
+      const existing = previous.rows[0]?.data;
+      if (previous.rowCount) {
+        if (previous.rows.length !== 1 || !existing || existing.ownerId !== principal.ownerId || existing.sourceId !== sourceId || existing.projectId !== projectId || existing.agent !== input.agent || existing.nativeSessionId !== input.sessionId || existing.gatewaySessionId !== input.sessionId) fail('BINDING_CONFLICT', 'Session identity is already bound to another scope', 409);
+        await this.lockNativeHistoryAncestry(c, principal, existing!.threadId);
+        await this.projectThread(c, principal, projectId, existing!.threadId);
+        return existing!;
+      }
+      const threadId = `native-history-${fingerprint([principal.ownerId, sourceId, input.agent, input.sessionId])}`;
+      const time = now();
+      const thread: Resource = { id: threadId, ownerId: principal.ownerId, kind: 'thread', name: `Native ${input.agent}: ${input.sessionId}`.slice(0, 160), parentId: projectId, enabled: true, config: { nativeHistory: { sourceId, agent: input.agent, sessionId: input.sessionId } }, capabilities: [], revision: 1, createdAt: time, updatedAt: time };
+      const created = await c.query('INSERT INTO resources(id,owner_id,kind,parent_id,data) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id', [thread.id, thread.ownerId, thread.kind, projectId, thread]);
+      if (!created.rowCount) fail('BINDING_CONFLICT', 'Native history thread identity is already registered', 409);
+      return this.insertHistoryBinding(c, principal, { sourceId, projectId, threadId, agent: input.agent, sessionId: input.sessionId });
     });
   }
   async listBindings(principal: Principal): Promise<SessionBinding[]> {

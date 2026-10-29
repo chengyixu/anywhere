@@ -9,6 +9,8 @@ import {
   SessionBindingInputSchema,
   SearchQuerySchema,
   SearchResultSchema,
+  EmbeddingStatusSchema,
+  ReindexResultSchema,
   ContextItemSchema,
   ContextPageSchema,
   RunInputSchema,
@@ -99,6 +101,8 @@ export function confirmsRun(run: Run, input: RunInput): boolean {
     actual.every((id, index) => id === expected[index]);
 }
 
+import {TerminalOpenInputSchema,TerminalSessionSchema,TerminalPageSchema,TerminalInputSchema,TelegramCredentialInputSchema} from '../../../src/contracts/index.js';
+
 export class AnywhereApi {
   readonly origin: string;
   constructor(
@@ -180,6 +184,12 @@ export class AnywhereApi {
   me() {
     return this.json('/me', PrincipalSchema);
   }
+  openTerminal(input:z.input<typeof TerminalOpenInputSchema>){return this.json('/terminals',TerminalSessionSchema,{method:'POST',body:JSON.stringify(TerminalOpenInputSchema.parse(input))});}
+  terminalPage(id:string,after=0,signal?:AbortSignal){return this.json(`/terminals/${encodeURIComponent(IdSchema.parse(id))}?after=${z.number().int().nonnegative().parse(after)}`,TerminalPageSchema,{signal});}
+  terminalInput(id:string,input:z.input<typeof TerminalInputSchema>){return this.json(`/terminals/${encodeURIComponent(IdSchema.parse(id))}/input`,TerminalSessionSchema,{method:'POST',body:JSON.stringify(TerminalInputSchema.parse(input))});}
+  closeTerminal(id:string){return this.json(`/terminals/${encodeURIComponent(IdSchema.parse(id))}/close`,TerminalSessionSchema,{method:'POST'});}
+  saveTelegramCredential(id:string,token:string){return this.json(`/socials/${encodeURIComponent(id)}/telegram/credential`,ResourceSchema,{method:'POST',body:JSON.stringify(TelegramCredentialInputSchema.parse({token}))});}
+  cancelWeChat(id:string,loginId:string){return this.json(`/socials/${encodeURIComponent(id)}/wechat/cancel`,OkSchema,{method:'POST',body:JSON.stringify({loginId:IdSchema.parse(loginId)})});}
   socialStatus(id:string){return this.json(`/socials/${encodeURIComponent(id)}/status`,SocialStatusSchema);}
   reconnectSocial(id:string){return this.json(`/socials/${encodeURIComponent(id)}/reconnect`,SocialStatusSchema,{method:'POST'});}
   beginWeChat(id:string){return this.json(`/socials/${encodeURIComponent(id)}/wechat/login`,WeChatLoginSchema,{method:'POST'});}
@@ -237,6 +247,18 @@ export class AnywhereApi {
       body: JSON.stringify(SearchQuerySchema.parse(input)),
     });
   }
+  indexStatus(projectId: string) {
+    return this.json(
+      `/context/index/status?${new URLSearchParams({ projectId: IdSchema.parse(projectId) })}`,
+      EmbeddingStatusSchema,
+    );
+  }
+  rebuildIndex(projectId: string) {
+    return this.json('/context/index/rebuild', ReindexResultSchema, {
+      method: 'POST',
+      body: JSON.stringify({ projectId: IdSchema.parse(projectId) }),
+    });
+  }
   fetchContext(id: string) {
     return this.json(
       `/context/${encodeURIComponent(id)}?neighbors=2`,
@@ -287,6 +309,22 @@ export class AnywhereApi {
         throw new ApiError('invalid_response', 'Core returned an attachment outside the requested conversation.');
       return attachment;
     });
+  }
+  attachment(scope: AttachmentScope, id: string, signal?: AbortSignal) {
+    const attachmentId = IdSchema.parse(id);
+    const projectId = IdSchema.parse(scope.projectId);
+    const threadId = IdSchema.parse(scope.threadId);
+    return this.json(`/attachments/${encodeURIComponent(attachmentId)}`, AttachmentSchema, { signal }).then(attachment => {
+      if (attachment.id !== attachmentId || attachment.projectId !== projectId || attachment.threadId !== threadId)
+        throw new ApiError('invalid_response', 'Core returned an attachment outside the requested conversation.');
+      return attachment;
+    });
+  }
+  async downloadAttachment(id: string, signal?: AbortSignal): Promise<Blob> {
+    const response = await this.response(`/attachments/${encodeURIComponent(IdSchema.parse(id))}/file`, {
+      signal, headers: { accept: 'application/octet-stream' },
+    });
+    return response.blob();
   }
   submitRun(input: RunInput) {
     const value = RunInputSchema.parse(input);

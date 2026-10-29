@@ -338,6 +338,45 @@ private actor PausedAttachmentTransport: HTTPTransport {
 }
 #endif
 
+@Test @MainActor func historyCardsLoadScopedMetadataAndDownloadTheAuthenticatedOriginal() async throws {
+    let bytes = Data("original".utf8)
+    var metadata = nativeAttachment()
+    metadata.size = bytes.count
+    metadata.extractionInfo = AttachmentExtractionInfo(method: "ocr", truncated: true, notice: "Only the first page was extracted.")
+    let transport = AttachmentTransport([.json(try JSONEncoder().encode(metadata), 200), .json(try JSONEncoder().encode(metadata), 200), .json(bytes, 200)])
+    let history = AttachmentHistory(api: attachmentAPI(transport), projectID: metadata.projectId, threadID: metadata.threadId)
+    await history.load(id: metadata.id)
+    #expect(history.metadata[metadata.id]?.name == metadata.name)
+    #expect(history.metadata[metadata.id]?.extractionLabel.contains("OCR") == true)
+    #expect(history.metadata[metadata.id]?.extractionLabel.contains("truncated") == true)
+    #expect(history.metadata[metadata.id]?.extractionLabel.contains("first page") == true)
+    let file = try #require(await history.download(id: metadata.id))
+    #expect(file.bytes == bytes)
+    #expect(file.name == metadata.name)
+    #expect(await transport.requests.map { $0.url!.path } == ["/api/attachments/attachment-1", "/api/attachments/attachment-1", "/api/attachments/attachment-1/file"])
+    #expect(await transport.requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer native-scope" })
+}
+
+@Test @MainActor func historyRejectsForeignMetadataUnsafeNamesAndMismatchedFileSizes() async throws {
+    var foreign = nativeAttachment()
+    foreign.threadId = "another-thread"
+    let transport = AttachmentTransport([.json(try JSONEncoder().encode(foreign), 200)])
+    let history = AttachmentHistory(api: attachmentAPI(transport), projectID: "project-1", threadID: "thread-1")
+    let foreignDownload = await history.download(id: foreign.id)
+    #expect(foreignDownload == nil)
+    #expect(history.metadata.isEmpty)
+    #expect(await transport.requests.count == 1)
+    var invalid = nativeAttachment(name: "../unsafe.txt")
+    invalid.size = 1
+    let invalidTransport = AttachmentTransport([.json(try JSONEncoder().encode(invalid), 200), .json(Data([1]), 200)])
+    let invalidHistory = AttachmentHistory(api: attachmentAPI(invalidTransport), projectID: "project-1", threadID: "thread-1")
+    #expect(await invalidHistory.download(id: invalid.id) == nil)
+    let mismatch = AttachmentTransport([.json(try JSONEncoder().encode(nativeAttachment()), 200), .json(Data([1]), 200)])
+    let mismatchHistory = AttachmentHistory(api: attachmentAPI(mismatch), projectID: "project-1", threadID: "thread-1")
+    #expect(await mismatchHistory.download(id: "attachment-1") == nil)
+    #expect(mismatchHistory.errors["attachment-1"] != nil)
+}
+
 private func nativeAttachment(name: String = "note.txt", mimeType: String = "text/plain", text: String? = nil, extraction: String = "text") -> AnywhereCore.Attachment {
     AnywhereCore.Attachment(projectId: "project-1", threadId: "thread-1", name: name, mimeType: mimeType, id: "attachment-1", ownerId: "owner-1", size: 10, sha256: String(repeating: "a", count: 64), createdAt: "2026-10-14T00:00:00.000Z", text: text, extraction: extraction)
 }

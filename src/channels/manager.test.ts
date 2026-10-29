@@ -15,6 +15,14 @@ function resource(enabled = true, config: Record<string, unknown> = { platform: 
 const update = (id = 1, text = 'hello') => ({ update_id: id, message: { message_id: id, date: 1700000000, from: { id: 7, is_bot: false, first_name: 'User' }, chat: { id: 7, type: 'private' }, text } });
 const message = { message_id: '1', from_user_id: 'peer', to_user_id: 'bot', create_time_ms: 1700000000000, message_type: 1, message_state: 2, context_token: 'private', item_list: [{ type: 1, text_item: { text: 'hello' } }] };
 
+for (const platform of ['telegram','wechat'] as const) test(`${platform} acknowledges an already-admitted event from a previous binding without exposing its run`, async () => {
+  const deps=dependencies();deps.admit=async()=>{throw Object.assign(new Error('Previously admitted under another binding'),{code:'SOCIAL_EVENT_REBOUND'});};
+  const server=await localServer(req=>platform==='telegram'?req.path.endsWith('getMe')?identity:{ok:true,result:[update()]}:{msgs:[message],get_updates_buf:'next'});
+  const transport=platform==='telegram'?new TelegramTransport(tg,deps,{apiRoot:server.root}):new WeixinTransport(wx,deps,{fetch:server.fetch});
+  try{await transport.start({poll:false});const result=await transport.pollOnce();assert.equal(result.duplicate,1);assert.equal(result.admitted,0);assert.equal(deps.inputs.length,0);assert.equal(deps.state.checkpoints.get(platform==='telegram'?'telegram:123':'wechat:bot')?.cursor,platform==='telegram'?'2':'next');}
+  finally{await transport.stop();await server.close();}
+});
+
 test('manager defaults outbound off, never resolves disabled secrets, stops removed and disabled accounts', async () => {
   const deps = dependencies(); const server = await localServer(req => req.path.endsWith('getMe') ? identity : { ok: true, result: [] });
   const manager = new ChannelManager(deps, { telegram: { apiRoot: server.root } });
@@ -108,8 +116,66 @@ test('disabling a malformed resource still stops the existing account receiver',
   const manager = new ChannelManager(deps, { telegram: { apiRoot: server.root } });
   try {
     await manager.reconcile([resource()], { poll: false }); assert.equal(deps.state.leases.size, 1);
-    await assert.rejects(manager.reconcile([resource(false, {})], { poll: false }), /configuration/);
+    await manager.reconcile([resource(false, {})], { poll: false });
     assert.equal(deps.state.leases.size, 0); assert.equal(manager.status()[0]?.state, 'disabled');
+    assert.equal(manager.status()[0]?.platform, 'telegram');
+  } finally { await manager.stop(); await server.close(); }
+});
+
+test('mixed resources isolate incomplete disabled and invalid enabled accounts from healthy receivers', async () => {
+  const deps = dependencies(); const server = await localServer(req => req.path.endsWith('getMe') ? identity : { ok: true, result: [update()] });
+  const manager = new ChannelManager(deps, { telegram: { apiRoot: server.root }, weixin: { fetch: server.fetch } });
+  const draft = { ...resource(false, { platform: 'wechat', credentialRef: 'WX_TOKEN', appId: wx.appId, clientVersion: wx.clientVersion }), id: 'draft' };
+  const invalid = { ...draft, id: 'invalid', enabled: true, config: { ...draft.config, credentialRef: 'private-reference' } };
+  const binding = { ...resource(), id: 'binding', config: { connectionId: 'tg', senderId: '7', chatId: '7', threadId: 'thread' } };
+  try {
+    let reads = 0; const resolve = deps.secrets.resolve.bind(deps.secrets); deps.secrets.resolve = async ref => { reads++; return resolve(ref); };
+    assert.throws(() => channelConfigFromResource(draft), error => error instanceof ChannelError && error.code === 'INVALID_CONFIG');
+    await manager.reconcile([draft, invalid, binding, resource()], { poll: false });
+    assert.deepEqual(manager.status().find(status => status.connectionId === draft.id), { connectionId: 'draft', platform: 'wechat', state: 'disabled', capabilities: [] });
+    assert.deepEqual(manager.status().find(status => status.connectionId === invalid.id), { connectionId: 'invalid', platform: 'wechat', state: 'degraded', capabilities: [], code: 'INVALID_CONFIG' });
+    assert.equal(manager.status().find(status => status.connectionId === 'tg')?.state, 'ready'); assert.equal(manager.status().length, 3);
+    assert.equal(reads, 1); assert.equal((await manager.pollOnce('tg')).admitted, 1);
+    assert.equal((await manager.send(draft.id, { deliveryId: 'draft-send', senderId: 'peer', chatId: 'peer', text: 'hello' })).code, 'CHANNEL_DISABLED');
+    assert.ok(!JSON.stringify(manager.status()).includes('private-reference'));
+    const holder = deps.state.leases.get('telegram:123')?.holder;
+    await manager.reconcile([invalid, resource(), draft], { poll: false });
+    assert.equal(deps.state.leases.get('telegram:123')?.holder, holder); assert.equal(reads, 1);
+    await manager.disable(invalid.id); assert.equal(manager.status().find(status => status.connectionId === invalid.id)?.state, 'disabled');
+    assert.equal(manager.status().find(status => status.connectionId === invalid.id)?.code, undefined);
+    await manager.remove(invalid.id); assert.equal(manager.status().some(status => status.connectionId === invalid.id), false);
+    await manager.reconcile([resource()], { poll: false }); assert.deepEqual(manager.status().map(status => status.connectionId), ['tg']);
+  } finally { await manager.stop(); await server.close(); }
+});
+
+for (const platform of ['telegram', 'wechat'] as const) test(`invalid enabled ${platform} stops its old receiver, keeps healthy peers and recovers after repair`, async () => {
+  const deps = dependencies(); const server = await localServer(req => req.path.endsWith('getMe') ? identity : { ret: 0, msgs: [message], get_updates_buf: 'next' });
+  const manager = new ChannelManager(deps, { telegram: { apiRoot: server.root }, weixin: { fetch: server.fetch } });
+  const wechat = { ...resource(true, { platform: 'wechat', credentialRef: wx.credentialRef, accountId: wx.accountId, baseUrl: wx.baseUrl, appId: wx.appId, clientVersion: wx.clientVersion, outboundEnabled: true }), id: 'wx' };
+  const telegram = resource(true, { platform: 'telegram', credentialRef: 'BOT_TOKEN', outboundEnabled: true, intake: 'webhook', webhookSecretRef: 'BOT_TOKEN' });
+  const connection = platform === 'telegram' ? telegram : wechat;
+  const peer = platform === 'telegram' ? wechat : telegram;
+  const accountKey = platform === 'telegram' ? 'telegram:123' : 'wechat:bot';
+  const peerKey = platform === 'telegram' ? 'wechat:bot' : 'telegram:123';
+  const invalidConfig = { ...connection.config }; delete invalidConfig[platform === 'telegram' ? 'webhookSecretRef' : 'accountId'];
+  try {
+    await manager.reconcile([connection, peer], { poll: false }); assert.equal(deps.state.leases.size, 2);
+    const peerHolder = deps.state.leases.get(peerKey)?.holder;
+    await manager.reconcile([{ ...connection, config: invalidConfig }, peer], { poll: false });
+    assert.equal(deps.state.leases.has(accountKey), false); assert.equal(deps.state.leases.get(peerKey)?.holder, peerHolder);
+    assert.deepEqual(manager.status().find(status => status.connectionId === connection.id), { connectionId: connection.id, platform, state: 'degraded', capabilities: [], code: 'INVALID_CONFIG' });
+    await assert.rejects(manager.pollOnce(connection.id), error => error instanceof ChannelError && error.code === 'CHANNEL_DISABLED');
+    assert.equal((await manager.send(connection.id, { deliveryId: 'd', senderId: '7', chatId: '7', text: 'reply' })).code, 'CHANNEL_DISABLED');
+    assert.equal((await manager.acceptTelegramWebhook(connection.id, 'token', update())).status, 503);
+    const requests = server.requests.length;
+    await manager.reconcile([{ ...connection, config: invalidConfig }, peer], { poll: false }); assert.equal(server.requests.length, requests);
+    await manager.reconcile([connection, peer], { poll: false });
+    assert.equal(manager.status().find(status => status.connectionId === connection.id)?.state, 'ready'); assert.equal(deps.state.leases.size, 2);
+    await manager.reconcile([{ ...connection, config: { platform, removed: true } }, peer], { poll: false });
+    assert.equal(manager.status().find(status => status.connectionId === connection.id)?.state, 'disabled'); assert.equal(deps.state.leases.has(accountKey), false);
+    await manager.reconcile([connection, peer], { poll: false }); assert.equal(deps.state.leases.size, 2);
+    await manager.reconcile([peer], { poll: false }); assert.equal(manager.status().some(status => status.connectionId === connection.id), false); assert.equal(deps.state.leases.has(accountKey), false);
+    assert.equal(deps.state.leases.get(peerKey)?.holder, peerHolder);
   } finally { await manager.stop(); await server.close(); }
 });
 
@@ -199,6 +265,21 @@ test('enabled transports automatically long poll and commit canonical input with
   }
 });
 
+test('Weixin accepts successful polls without ret and commits only after admission',async()=>{
+ const deps=dependencies();let empty=false;
+ const server=await localServer(()=>empty?{msgs:[],get_updates_buf:'empty',sync_buf:'compat'}:{msgs:[message],get_updates_buf:'received'});
+ const transport=new WeixinTransport(wx,deps,{fetch:server.fetch});
+ try{await transport.start({poll:false});const result=await transport.pollOnce();assert.equal(result.admitted,1);assert.equal(deps.inputs[0]?.text,'hello');assert.equal(deps.state.checkpoints.get('wechat:bot')?.cursor,'received');empty=true;await transport.pollOnce();assert.equal(deps.state.checkpoints.get('wechat:bot')?.cursor,'empty');assert.equal(transport.status().state,'ready');}
+ finally{await transport.stop();await server.close();}
+});
+
+test('Weixin accepts successful sends without ret while preserving explicit failures',async()=>{
+ const deps=dependencies();deps.secrets.peers.set('wechat:bot/peer','private-context');let failure=false;
+ const server=await localServer(()=>failure?{ret:1}:{message_id:'42'});const transport=new WeixinTransport({...wx,outboundEnabled:true},deps,{fetch:server.fetch});
+ try{await transport.start({poll:false});assert.equal((await transport.send({deliveryId:'without-ret',senderId:'peer',chatId:'peer',text:'test'})).state,'accepted');failure=true;assert.equal((await transport.send({deliveryId:'rejected',senderId:'peer',chatId:'peer',text:'test'})).state,'failed');}
+ finally{await transport.stop();await server.close();}
+});
+
 test('Weixin stop aborts a held long poll and releases its account lease', async () => {
   const deps = dependencies(); let arrived!: () => void;
   const requestReady = new Promise<void>(resolve => { arrived = resolve; });
@@ -229,7 +310,7 @@ test('Weixin reports media honestly, rejects wrong recipient and refuses revoked
   const server = await localServer(() => ({ ret: 0, msgs: [voice, { ...message, message_id: '2', to_user_id: 'other' }], get_updates_buf: 'next' }));
   const transport = new WeixinTransport(wx, deps, { fetch: server.fetch });
   try {
-    await transport.start({ poll: false }); const result = await transport.pollOnce(); assert.equal(result.unsupported, 2); assert.equal(deps.inputs.length, 0);
+    await transport.start({ poll: false }); const result = await transport.pollOnce(); assert.equal(result.unsupported, 2); assert.equal(deps.inputs.length, 1);assert.match(deps.inputs[0]!.text,/provider voice transcript/);assert.match(deps.inputs[0]!.text,/original file not retained/);
     assert.deepEqual(transport.status().capabilities, ['text.receive', 'text.send']);
     deps.authorize = async () => false; deps.secrets.peers.set('wechat:bot/peer', 'private');
     assert.equal((await transport.send({ deliveryId: 'd', senderId: 'peer', chatId: 'peer', text: 'reply' })).code, 'SENDER_DENIED');

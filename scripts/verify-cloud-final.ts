@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {readFile,writeFile} from 'node:fs/promises';
+import {AnywhereClient} from '../src/client/index.js';
+import {loadClientConfig} from '../src/client/config.js';
+const workspace='/home/you/nexora/internal/operation/workspaces/anywhere';
+const config=await loadClientConfig(process.env,`${workspace}/state/cloud-client.json`);
+const client=new AnywhereClient(config);
+const acceptance=JSON.parse(await readFile(`${workspace}/artifacts/implementation/remote-pi-cloud-acceptance-20261016.json`,'utf8'));
+const health=await client.health();
+for(const key of ['database','agent','archive','embeddings'] as const)assert.equal(health[key],'ready');
+const resources=await client.listResources();
+const route=resources.find(r=>r.id==='c8e118e3-1140-459c-a6c0-d2c8f332368f')!;
+const execution=route.config.execution as {mode:string;targetId?:string};
+assert.equal(execution.mode,'work');assert.equal(execution.targetId,undefined);
+const response=await fetch(`${config.baseUrl}/api/socials/7491835b-ee53-415b-b193-d00cdce0e0ed/status`,{headers:{authorization:`Bearer ${config.token}`},redirect:'error',signal:AbortSignal.timeout(15000)});
+assert.equal(response.status,200);
+const social=await response.json() as {state:string;code?:string};assert.equal(social.state,'ready');assert.equal(social.code,undefined);
+const run=await client.submitRun({projectId:'006e6f74-3af6-4228-982b-f7a995ecaab7',threadId:acceptance.workThreadId,requestId:randomUUID(),mode:'work',input:`Read ${acceptance.filename} in your current working directory with the normal read tool. Report its exact contents. Do not modify the file.`});
+const deadline=Date.now()+180000;let completed=false;
+while(Date.now()<deadline){const current=await client.getRun(run.id);if(['completed','failed','cancelled','unknown'].includes(current.state)){assert.equal(current.state,'completed',current.error);assert.ok(current.output.includes(acceptance.fact));completed=true;break;}await new Promise(r=>setTimeout(r,1000));}
+assert.ok(completed,'Run did not complete; inspect before any resubmission');
+const sync=await client.syncArchive();assert.deepEqual(sync.errors,[]);
+const bindings=await client.listBindings();
+const report={health,wechat:{state:social.state,mode:execution.mode,revision:route.revision},resumedWork:{runId:run.id,threadId:acceptance.workThreadId,file:acceptance.filename,expectedContents:acceptance.fact,passed:true},archive:sync,bindings:bindings.length};
+await writeFile(`${workspace}/artifacts/implementation/ordinary-pi-final-20261016.json`,JSON.stringify(report,null,2));
+console.log(JSON.stringify(report));

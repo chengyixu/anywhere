@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { schemas } from '../src/contracts/index.js';
+import { IdSchema, schemas } from '../src/contracts/index.js';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const directory = resolve(root, 'contracts');
@@ -37,6 +37,7 @@ const ref = (name: keyof typeof schemas) => ({ $ref: `#/components/schemas/${nam
 const response = (name: keyof typeof schemas, many = false) => ({ description: 'Successful response', content: { 'application/json': { schema: many ? { type: 'array', items: ref(name) } : ref(name) } } });
 const body = (name: keyof typeof schemas) => ({ required: true, content: { 'application/json': { schema: ref(name) } } });
 const endpoint = (name: keyof typeof schemas, input?: keyof typeof schemas, many = false, code = '200') => ({ ...(input ? { requestBody: body(input) } : {}), responses: { [code]: response(name, many), default: response('ApiError') } });
+const { $schema: _idSchema, ...idQuerySchema } = z.toJSONSchema(IdSchema, { target: 'draft-7', io: 'output' });
 const paths = {
   '/api/health': { get: { ...endpoint('Health'), security: [] } },
   '/api/me': { get: endpoint('Principal') },
@@ -46,11 +47,16 @@ const paths = {
   '/api/attachments':{post:{requestBody:{required:true,content:{'multipart/form-data':{schema:{type:'object',required:['projectId','threadId','file'],properties:{projectId:{type:'string'},threadId:{type:'string'},file:{type:'string',format:'binary'}}}}}},responses:{'201':response('Attachment'),default:response('ApiError')}}},
   '/api/attachments/{id}':{parameters:[{name:'id',in:'path',required:true,schema:{type:'string'}}],get:endpoint('Attachment')},
   '/api/archive/sync': { post: endpoint('ArchiveSyncResult') },
+  '/api/history': { get: endpoint('HistoryInventory') },
+  '/api/history/adopt': { post: endpoint('HistoryAdoptResult', 'HistoryAdoptInput') },
+  '/api/sources/{id}/history/adopt': { parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], post: endpoint('HistoryAdoptResult', 'NativeHistoryAdoptInput') },
   '/api/context/search': { post: endpoint('SearchResult', 'SearchQuery') },
+  '/api/context/index/status':{get:{...endpoint('EmbeddingStatus'),parameters:[{name:'projectId',in:'query',required:true,schema:{type:'string'}}]}},
+  '/api/context/index/rebuild':{post:{requestBody:{required:true,content:{'application/json':{schema:{type:'object',required:['projectId'],properties:{projectId:{type:'string'}}}}}},responses:{'200':response('ReindexResult'),default:response('ApiError')}}},
   '/api/context/catchup': { get: endpoint('ContextPage') },
   '/api/context/ack': { post: endpoint('CursorResult', 'CursorAck') },
   '/api/context/{id}': { parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], get: endpoint('ContextItem', undefined, true) },
-  '/api/runs': { get: endpoint('Run', undefined, true), post: endpoint('Run', 'RunInput', false, '202') },
+  '/api/runs': { get: { ...endpoint('Run', undefined, true), parameters: ['threadId', 'requestId'].map(name => ({ name, in: 'query', required: false, schema: idQuerySchema })) }, post: endpoint('Run', 'RunInput', false, '202') },
   '/api/runs/{id}': { parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], get: endpoint('Run') },
   '/api/runs/{id}/cancel': { parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], post: endpoint('Run') },
   '/api/socials/bindings': { post: endpoint('Resource', 'SocialBindingInput', false, '201') },
@@ -58,6 +64,14 @@ const paths = {
   '/api/socials/{id}/reconnect': { parameters:[{name:'id',in:'path',required:true,schema:{type:'string'}}], post:endpoint('SocialStatus') },
   '/api/socials/{id}/wechat/login': { parameters:[{name:'id',in:'path',required:true,schema:{type:'string'}}], post:endpoint('WeChatLogin') },
   '/api/socials/{id}/wechat/poll': { parameters:[{name:'id',in:'path',required:true,schema:{type:'string'}}], post:endpoint('WeChatLogin','WeChatPoll') },
+  '/api/terminals':{post:endpoint('TerminalSession','TerminalOpenInput',false,'201')},
+  '/api/terminals/{id}':{parameters:[{name:'id',in:'path',required:true,schema:{type:'string'}}],get:endpoint('TerminalPage')},
+  '/api/terminals/{id}/input':{parameters:[{name:'id',in:'path',required:true,schema:{type:'string'}}],post:endpoint('TerminalSession','TerminalInput')},
+  '/api/terminals/{id}/close':{parameters:[{name:'id',in:'path',required:true,schema:{type:'string'}}],post:endpoint('TerminalSession')},
+  '/api/runtime/{sourceId}/terminals/claim':{parameters:[{name:'sourceId',in:'path',required:true,schema:{type:'string'}}],post:{responses:{'200':{description:'Task or no pending terminal',content:{'application/json':{schema:{anyOf:[ref('TerminalTask'),{type:'null'}]}}}},default:response('ApiError')}}},
+  '/api/runtime/{sourceId}/terminals/{id}/exchange':{parameters:['sourceId','id'].map(name=>({name,in:'path',required:true,schema:{type:'string'}})),post:endpoint('TerminalExchangeResult','TerminalExchange')},
+  '/api/socials/{id}/telegram/credential':{parameters:[{name:'id',in:'path',required:true,schema:{type:'string'}}],post:endpoint('Resource','TelegramCredentialInput')},
+  '/api/socials/{id}/wechat/cancel':{parameters:[{name:'id',in:'path',required:true,schema:{type:'string'}}],post:{requestBody:{required:true,content:{'application/json':{schema:{type:'object',required:['loginId'],properties:{loginId:{type:'string'}}}}}},responses:{'200':response('Ok'),default:response('ApiError')}}},
   '/api/tokens': { post: endpoint('TokenResponse', 'TokenInput', false, '201') },
   '/api/tokens/{id}': { parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], delete: endpoint('Ok') },
   '/api/runtime/{sourceId}/claim': { parameters: [{ name: 'sourceId', in: 'path', required: true, schema: { type: 'string' } }], post: { responses: { '200': { description: 'Task or no pending task', content: { 'application/json': { schema: { anyOf: [ref('RuntimeTask'), { type: 'null' }] } } } }, default: response('ApiError') } } },

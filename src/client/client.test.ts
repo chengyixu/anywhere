@@ -48,6 +48,27 @@ test('HTTP client shares typed resource, binding, context, run, social, and runt
   assert.deepEqual(calls[8]?.value, { query: 'hello', projectId: 'p', limit: 12, mode: 'hybrid' });
 });
 
+test('run-list client encodes request recovery filters without changing existing calls', async () => {
+  const calls: string[] = [];
+  await withServer(path => { calls.push(path); return { value: [run] }; }, async client => {
+    assert.deepEqual(await client.listRuns(), [run]);
+    assert.deepEqual(await client.listRuns('t'), [run]);
+    assert.deepEqual(await client.listRuns('thread?& /', 'request?& /请求'), [run]);
+    assert.deepEqual(await client.listRuns(undefined, 'req'), [run]);
+  });
+  assert.deepEqual(calls, ['/api/runs', '/api/runs?threadId=t', '/api/runs?threadId=thread%3F%26+%2F&requestId=request%3F%26+%2F%E8%AF%B7%E6%B1%82', '/api/runs?requestId=req']);
+});
+
+test('run-list client rejects empty and oversized IDs before sending a request', async () => {
+  let requests = 0;
+  await withServer(() => { requests++; return { value: [] }; }, async client => {
+    for (const [threadId, requestId] of [[undefined, ''], [undefined, 'x'.repeat(257)], ['', 'req'], ['x'.repeat(257), 'req']]) {
+      await assert.rejects(client.listRuns(threadId, requestId), (error: unknown) => error instanceof Error && error.name === 'ZodError');
+    }
+  });
+  assert.equal(requests, 0);
+});
+
 test('HTTP failures carry safe status/code and mutations are never retried', async () => {
   let requests = 0;
   await withServer(() => { requests++; return { status: 503, value: { error: { code: 'unavailable', message: 'private-token unavailable' } } }; }, async client => {

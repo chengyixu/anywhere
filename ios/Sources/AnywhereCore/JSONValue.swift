@@ -53,10 +53,12 @@ public enum ConfigurationEditor {
         case .object(let fields):
             for (key, child) in fields {
                 let normalized = key.lowercased().filter { $0.isLetter || $0.isNumber }
-                if ["apikey", "token", "password", "secret", "accesstoken", "refreshtoken", "privatekey", "bottoken", "authorization"].contains(normalized) { throw ConfigError.secretValue }
+                if ["apikey", "token", "password", "secret", "accesstoken", "refreshtoken", "privatekey", "bottoken", "authorization", "credential", "credentials", "botcredential", "botcredentials", "tokenvalue", "clientsecret"].contains(normalized) { throw ConfigError.secretValue }
                 try rejectSecrets(child)
             }
         case .array(let items): for child in items { try rejectSecrets(child) }
+        case .string(let text):
+            if text.range(of: #"\d{6,}:[A-Za-z0-9_-]{6,}"#, options: .regularExpression) != nil || text.lowercased().hasPrefix("bearer ") { throw ConfigError.secretValue }
         default: break
         }
     }

@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {Hono} from 'hono';
+import {TerminalBroker} from '../application/terminals.js';
+import {registerTerminalRoutes} from './terminals.js';
+import {AppError} from '../domain/ports.js';
+import type {Principal,Resource} from '../contracts/index.js';
+
+test('terminal HTTP validates private route contracts, no-store and command scope',async()=>{
+ const p:Principal={ownerId:'o',subjectId:'phone',admin:true,projectIds:['p'],grantId:'g'};const source={...p,admin:false,subjectId:'s',grantId:'sg'};
+ const keys=new Map([[createHash('sha256').update('viewer').digest('hex'),p],[createHash('sha256').update('source').digest('hex'),source]]);
+ const r=(id:string,kind:Resource['kind'],extra:Partial<Resource>={}):Resource=>({id,kind,name:id,ownerId:'o',enabled:true,config:{},capabilities:[],revision:1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),...extra});
+ const rows=new Map([['p',r('p','project')],['t',r('t','thread',{parentId:'p'})],['s',r('s','source',{parentId:'p',config:{projectId:'p',nativeTargetId:'native'},capabilities:['terminal.observe','terminal.control']})]]);
+ const store={async authenticate(h:string){return keys.get(h)??null;},async getResource(_p:Principal,id:string){const v=rows.get(id);if(!v)throw new AppError('NOT_FOUND','missing',404);return v;}};
+ const broker=new TerminalBroker(store);const app=new Hono<{Variables:{principal:Principal;tokenHash:string}}>();
+ app.onError((error,c)=>c.json({error:{code:error instanceof AppError?error.code:'INVALID_INPUT',message:'Terminal request failed'}},error instanceof AppError?error.status as 400:400));
+ app.use('/api/*',async(c,next)=>{const hash=createHash('sha256').update(c.req.header('Authorization')?.replace('Bearer ','')??'').digest('hex');const principal=await store.authenticate(hash);if(!principal)return c.json({error:{code:'UNAUTHORIZED'}},401);c.set('principal',principal);c.set('tokenHash',hash);await next();});
+ registerTerminalRoutes(app,broker);
+ const post=(path:string,body:unknown,key='viewer')=>app.request('/api'+path,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ assert.equal((await app.request('/api/terminals')).status,401);
+ const open=await post('/terminals',{projectId:'p',threadId:'t',targetId:'s',requestId:'one',mode:'observe'});assert.equal(open.status,201);assert.equal(open.headers.get('cache-control'),'no-store');const session=await open.json() as {id:string};
+ const claim=await post('/runtime/s/terminals/claim',{},'source');const task=await claim.json() as {lease:string};assert.ok(task.lease);
+ const frame={seq:1,encoding:'ansi',width:100,height:30,full:true,bytes:Buffer.from('screen').toString('base64')};
+ assert.equal((await post(`/runtime/s/terminals/${session.id}/exchange`,{lease:task.lease,afterCommand:0,frames:[frame]},'source')).status,200);
+ const page=await app.request(`/api/terminals/${session.id}?after=0`,{headers:{Authorization:'Bearer viewer'}});assert.equal(page.status,200);assert.equal(page.headers.get('cache-control'),'no-store');assert.equal((await page.json() as {frames:unknown[]}).frames.length,1);
+ const denied=await post(`/terminals/${session.id}/input`,{commandId:'k',text:'no'});assert.equal(denied.status,409);assert.equal((await denied.json() as {error:{code:string}}).error.code,'TERMINAL_CONTROL_REQUIRED');
+ assert.equal((await app.request(`/api/terminals/${session.id}?after=-1`,{headers:{Authorization:'Bearer viewer'}})).status,400);
+ assert.equal((await post(`/terminals/${session.id}/close`,{})).status,200);broker.stop();
+});

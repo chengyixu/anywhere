@@ -1,11 +1,14 @@
 name: anywhere
 services:
   database:
-    image: pgvector/pgvector:pg17
+    image: ${ANYWHERE_DATABASE_IMAGE:?set a verified pgvector PostgreSQL17 image digest}
+    platform: ${ANYWHERE_PLATFORM:?set the verified host platform}
+    env_file:
+      - path: ${ANYWHERE_DATABASE_ENV_FILE:?set a private database environment file}
+        format: raw
     environment:
       POSTGRES_DB: anywhere
       POSTGRES_USER: anywhere
-      POSTGRES_PASSWORD: ${ANYWHERE_DATABASE_PASSWORD:?set a protected database password}
     volumes:
       - database:/var/lib/postgresql/data
     healthcheck:
@@ -13,28 +16,46 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+    security_opt: [no-new-privileges:true]
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: '3' }
   core:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      args:
+        NODE_IMAGE: ${ANYWHERE_NODE_IMAGE:?set a verified Node24 image digest}
+    platform: ${ANYWHERE_PLATFORM:?set the verified host platform}
     env_file:
-      - path: ../.env
+      - path: ${ANYWHERE_APP_ENV_FILE:?set a private core environment file}
         format: raw
     environment:
-      ANYWHERE_DATABASE_URL: postgresql://anywhere:${ANYWHERE_DATABASE_PASSWORD:?set a protected database password}@database:5432/anywhere
       ANYWHERE_HOST: 0.0.0.0
       ANYWHERE_PORT: '4875'
       ANYWHERE_STATE_DIR: /app/state
+      ANYWHERE_WEB_ROOT: /app/web/dist
     ports: ['127.0.0.1:4875:4875']
     volumes:
       - core-state:/app/state
     depends_on:
       database:
         condition: service_healthy
+    healthcheck:
+      test: [CMD, node, --input-type=module, -e, 'const r=await fetch("http://127.0.0.1:4875/api/health",{signal:AbortSignal.timeout(3000)}); const h=await r.json();process.exit(r.ok&&h.database==="ready"?0:1)']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    init: true
     restart: unless-stopped
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: '3' }
 volumes:
   database:
   core-state:

@@ -1,4 +1,1281 @@
 {
+  "NativeHistoryAdoptInput": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "nativeWorkspaceId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "agent": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "sessionId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      }
+    },
+    "required": [
+      "nativeWorkspaceId",
+      "agent",
+      "sessionId"
+    ],
+    "additionalProperties": false
+  },
+  "MagpieContextHit": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "agent": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "sessionId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "source": {
+        "type": "string",
+        "enum": [
+          "gateway",
+          "native"
+        ]
+      },
+      "role": {
+        "type": "string",
+        "enum": [
+          "user",
+          "assistant",
+          "tool",
+          "system"
+        ]
+      },
+      "kind": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "excerpt": {
+        "type": "string",
+        "maxLength": 2400
+      }
+    },
+    "required": [
+      "agent",
+      "sessionId",
+      "source",
+      "role",
+      "kind",
+      "excerpt"
+    ],
+    "additionalProperties": false
+  },
+  "MagpieContextSearch": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "hits": {
+        "maxItems": 100,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "gateway",
+                "native"
+              ]
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "user",
+                "assistant",
+                "tool",
+                "system"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "excerpt": {
+              "type": "string",
+              "maxLength": 2400
+            }
+          },
+          "required": [
+            "agent",
+            "sessionId",
+            "source",
+            "role",
+            "kind",
+            "excerpt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "searched": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "total": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "cut": {
+        "type": "boolean"
+      },
+      "unread": {
+        "type": "boolean"
+      },
+      "notice": {
+        "type": "string",
+        "maxLength": 1000
+      }
+    },
+    "required": [
+      "hits",
+      "searched",
+      "total",
+      "cut",
+      "unread",
+      "notice"
+    ],
+    "additionalProperties": false
+  },
+  "MagpieContextReadInput": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "agent": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "sessionId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "query": {
+        "type": "string",
+        "maxLength": 4000
+      }
+    },
+    "required": [
+      "agent",
+      "sessionId"
+    ],
+    "additionalProperties": false
+  },
+  "MagpieContextRead": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "agent": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "sessionId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "parts": {
+        "maxItems": 10000,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "role": {
+              "type": "string",
+              "enum": [
+                "user",
+                "assistant",
+                "tool",
+                "system"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "cut": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "role",
+            "text"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "cut": {
+        "type": "boolean"
+      },
+      "notice": {
+        "type": "string",
+        "maxLength": 1000
+      }
+    },
+    "required": [
+      "agent",
+      "sessionId",
+      "parts",
+      "cut",
+      "notice"
+    ],
+    "additionalProperties": false
+  },
+  "HistorySession": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "agent": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 337
+      },
+      "source": {
+        "type": "string",
+        "enum": [
+          "gateway",
+          "native",
+          "unknown"
+        ]
+      },
+      "title": {
+        "type": "string"
+      },
+      "cwd": {
+        "type": "string"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+      },
+      "recording": {
+        "type": "boolean"
+      },
+      "retainedTextBytes": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "agent",
+      "id",
+      "key",
+      "source"
+    ],
+    "additionalProperties": false
+  },
+  "HistoryInventory": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "sessions": {
+        "maxItems": 5000,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 337
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "gateway",
+                "native",
+                "unknown"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            },
+            "recording": {
+              "type": "boolean"
+            },
+            "retainedTextBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "agent",
+            "id",
+            "key",
+            "source"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "limit": {
+        "type": "number",
+        "const": 5000
+      },
+      "possiblyTruncated": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "sessions",
+      "limit",
+      "possiblyTruncated"
+    ],
+    "additionalProperties": false
+  },
+  "HistoryAdoptInput": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "sourceId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "threadId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "agent": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "sessionId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      }
+    },
+    "required": [
+      "sourceId",
+      "projectId",
+      "threadId",
+      "agent",
+      "sessionId"
+    ],
+    "additionalProperties": false
+  },
+  "HistoryAdoptResult": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "binding": {
+        "type": "object",
+        "properties": {
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "agent": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "nativeSessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "ownerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "gatewaySessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "sourceId",
+          "projectId",
+          "threadId",
+          "agent",
+          "nativeSessionId",
+          "id",
+          "ownerId",
+          "gatewaySessionId",
+          "createdAt"
+        ],
+        "additionalProperties": false
+      },
+      "sync": {
+        "type": "object",
+        "properties": {
+          "imported": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "bindings": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "imported",
+          "bindings",
+          "errors"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "binding",
+      "sync"
+    ],
+    "additionalProperties": false
+  },
+  "TerminalOpenInput": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "requestId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "threadId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "targetId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "observe",
+          "control"
+        ]
+      },
+      "cols": {
+        "default": 100,
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 500
+      },
+      "rows": {
+        "default": 30,
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 200
+      }
+    },
+    "required": [
+      "requestId",
+      "projectId",
+      "threadId",
+      "targetId",
+      "mode",
+      "cols",
+      "rows"
+    ],
+    "additionalProperties": false
+  },
+  "TerminalSession": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "threadId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "targetId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "sourceId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "observe",
+          "control"
+        ]
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "opening",
+          "active",
+          "closed",
+          "unknown"
+        ]
+      },
+      "cols": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 500
+      },
+      "rows": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 200
+      },
+      "cursor": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "error": {
+        "type": "string",
+        "maxLength": 256
+      }
+    },
+    "required": [
+      "id",
+      "projectId",
+      "threadId",
+      "targetId",
+      "sourceId",
+      "mode",
+      "state",
+      "cols",
+      "rows",
+      "cursor"
+    ],
+    "additionalProperties": false
+  },
+  "TerminalFrame": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "seq": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "encoding": {
+        "type": "string",
+        "const": "ansi"
+      },
+      "width": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 500
+      },
+      "height": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 200
+      },
+      "full": {
+        "type": "boolean"
+      },
+      "bytes": {
+        "type": "string",
+        "maxLength": 349528,
+        "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+      }
+    },
+    "required": [
+      "seq",
+      "encoding",
+      "width",
+      "height",
+      "full",
+      "bytes"
+    ],
+    "additionalProperties": false
+  },
+  "TerminalCommand": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "anyOf": [
+      {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "type": {
+            "type": "string",
+            "const": "input"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "required": [
+          "seq",
+          "type",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "type": {
+            "type": "string",
+            "const": "resize"
+          },
+          "cols": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "rows": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "seq",
+          "type",
+          "cols",
+          "rows"
+        ],
+        "additionalProperties": false
+      }
+    ]
+  },
+  "TerminalInput": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "anyOf": [
+      {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192
+          }
+        },
+        "required": [
+          "commandId",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "cols": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "rows": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "commandId",
+          "cols",
+          "rows"
+        ],
+        "additionalProperties": false
+      }
+    ]
+  },
+  "TerminalPage": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "session": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "observe",
+              "control"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "opening",
+              "active",
+              "closed",
+              "unknown"
+            ]
+          },
+          "cols": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "rows": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "cursor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "error": {
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "threadId",
+          "targetId",
+          "sourceId",
+          "mode",
+          "state",
+          "cols",
+          "rows",
+          "cursor"
+        ],
+        "additionalProperties": false
+      },
+      "frames": {
+        "maxItems": 256,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "encoding": {
+              "type": "string",
+              "const": "ansi"
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "full": {
+              "type": "boolean"
+            },
+            "bytes": {
+              "type": "string",
+              "maxLength": 349528,
+              "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+            }
+          },
+          "required": [
+            "seq",
+            "encoding",
+            "width",
+            "height",
+            "full",
+            "bytes"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "hasMore": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "session",
+      "frames",
+      "hasMore"
+    ],
+    "additionalProperties": false
+  },
+  "TerminalTask": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "session": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "observe",
+              "control"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "opening",
+              "active",
+              "closed",
+              "unknown"
+            ]
+          },
+          "cols": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "rows": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "cursor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "error": {
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "threadId",
+          "targetId",
+          "sourceId",
+          "mode",
+          "state",
+          "cols",
+          "rows",
+          "cursor"
+        ],
+        "additionalProperties": false
+      },
+      "lease": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "nativeTargetId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "after": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "session",
+      "lease",
+      "nativeTargetId",
+      "after"
+    ],
+    "additionalProperties": false
+  },
+  "TerminalExchange": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "lease": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "frames": {
+        "maxItems": 256,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "encoding": {
+              "type": "string",
+              "const": "ansi"
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "full": {
+              "type": "boolean"
+            },
+            "bytes": {
+              "type": "string",
+              "maxLength": 349528,
+              "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+            }
+          },
+          "required": [
+            "seq",
+            "encoding",
+            "width",
+            "height",
+            "full",
+            "bytes"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "afterCommand": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "closed": {
+        "type": "boolean"
+      },
+      "error": {
+        "type": "string",
+        "maxLength": 256
+      }
+    },
+    "required": [
+      "lease",
+      "frames",
+      "afterCommand"
+    ],
+    "additionalProperties": false
+  },
+  "TerminalExchangeResult": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "commands": {
+        "maxItems": 64,
+        "type": "array",
+        "items": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "seq": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "type": {
+                  "type": "string",
+                  "const": "input"
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 8192
+                }
+              },
+              "required": [
+                "seq",
+                "type",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "seq": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "type": {
+                  "type": "string",
+                  "const": "resize"
+                },
+                "cols": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 500
+                },
+                "rows": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 200
+                }
+              },
+              "required": [
+                "seq",
+                "type",
+                "cols",
+                "rows"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "closed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "commands",
+      "closed"
+    ],
+    "additionalProperties": false
+  },
+  "TelegramCredentialInput": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 10,
+        "maxLength": 256,
+        "pattern": "^[0-9]+:[A-Za-z0-9_-]+$"
+      }
+    },
+    "required": [
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "EmbeddingStatus": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "model": {
+        "type": "string"
+      },
+      "total": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "indexed": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "pending": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "failed": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "model",
+      "total",
+      "indexed",
+      "pending",
+      "failed"
+    ],
+    "additionalProperties": false
+  },
+  "ReindexResult": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "queued": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "queued"
+    ],
+    "additionalProperties": false
+  },
   "AttachmentInput": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
@@ -108,6 +1385,31 @@
           "text",
           "unsupported"
         ]
+      },
+      "extractionInfo": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "pdf",
+              "ocr",
+              "speech"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "notice": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "truncated"
+        ],
+        "additionalProperties": false
       }
     },
     "required": [
@@ -1635,8 +2937,16 @@
       },
       "text": {
         "type": "string",
-        "minLength": 1,
         "maxLength": 100000
+      },
+      "attachmentIds": {
+        "maxItems": 8,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
       },
       "occurredAt": {
         "type": "string",
@@ -1662,6 +2972,29 @@
       "text",
       "occurredAt",
       "replyState"
+    ],
+    "additionalProperties": false
+  },
+  "SocialExecution": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "mode": {
+        "default": "discuss",
+        "type": "string",
+        "enum": [
+          "discuss",
+          "work"
+        ]
+      },
+      "targetId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      }
+    },
+    "required": [
+      "mode"
     ],
     "additionalProperties": false
   },
@@ -1701,6 +3034,28 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 256
+      },
+      "execution": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "default": "discuss",
+            "type": "string",
+            "enum": [
+              "discuss",
+              "work"
+            ]
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "additionalProperties": false
       }
     },
     "required": [

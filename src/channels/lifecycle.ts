@@ -85,7 +85,10 @@ export abstract class ChannelLifecycle {
     try {
       const admission = await this.deps.admit(parsed.data);
       if (admission.duplicate) result.duplicate++; else result.admitted++;
-    } catch { throw new ChannelError('INTAKE_UNAVAILABLE', 'Durable intake unavailable'); }
+    } catch (error) {
+      if(error&&typeof error==='object'&&'code'in error&&error.code==='SOCIAL_EVENT_REBOUND'){result.duplicate++;return;}
+      throw new ChannelError('INTAKE_UNAVAILABLE', 'Durable intake unavailable');
+    }
   }
   async pollOnce(): Promise<PollResult> {
     if (this.pollInFlight) throw new ChannelError('POLL_IN_PROGRESS', 'A poll is already in progress');

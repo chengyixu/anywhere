@@ -193,6 +193,13 @@ test('Weixin parses uint64 IDs losslessly without altering strings and rejects f
   assert.throws(() => parseWeixinApiJson('{"message_id":18446744073709551616}'), /identifier/i);
 });
 
+test('Weixin preserves opaque and protobuf-default string item identifiers while validating numeric uint64 tokens',async()=>{
+ const {parseWeixinApiJson}=await implementation();
+ assert.deepEqual(parseWeixinApiJson('{"message_id":"opaque-message-1","item":{"msg_id":"","ref":{"svr_id":"opaque-ref"}},"text":"private"}'),{message_id:'opaque-message-1',item:{msg_id:'',ref:{svr_id:'opaque-ref'}},text:'private'});
+ assert.throws(()=>parseWeixinApiJson('{"message_id":1.5}'),/identifier/);
+ assert.throws(()=>parseWeixinApiJson('{"message_id":"9007199254740993.5"}'),/identifier/);
+});
+
 test('Weixin commits cursor after admission and stores peer token only for approved sender', async () => {
   const { WeixinTransport } = await implementation(); const data = dependencies(); const cursors: string[] = []; let fail = true;
   data.deps.authorize = async route => route.senderId === 'peer';
@@ -222,6 +229,14 @@ test('Weixin refuses groups, unauthorized media, and reports session expiry as r
     await channel.start({ poll: false }); const result = await channel.pollOnce(); assert.equal(result.unsupported, 1); assert.equal(result.denied, 1); assert.equal(reads, 0);
     expired = true; await assert.rejects(channel.pollOnce(), /reconnect/i); assert.equal(channel.status().state, 'reconnect_required');
   } finally { await channel.stop(); await external.close(); }
+});
+
+test('Weixin voice text is labeled provider transcript and unavailable original is explicit', async () => {
+  const { WeixinTransport } = await implementation(); const data = dependencies();
+  const external = await endpoint((_path, _body, response) => json(response, { ret: 0, msgs: [{ ...weixinMessage('5'), item_list: [{ type: 1, text_item: { text: 'Listen' } }, { type: 3, voice_item: { text: 'A voice note', media: { full_url: 'https://attacker.example/audio' } } }] }], get_updates_buf: 'next' }));
+  const channel = new WeixinTransport(weixinConfig, data.deps, { fetch: ilinkFetch(external.origin) });
+  try { await channel.start({ poll: false }); await channel.pollOnce(); assert.match(data.admitted[0]?.text ?? '', /Listen\n.*[Pp]rovider.*transcript.*\nA voice note/); assert.match(data.admitted[0]?.text ?? '', /[Mm]edia omitted.*[Oo]riginal.*not retained/); }
+  finally { await channel.stop(); await external.close(); }
 });
 
 test('Weixin sends with account/peer token and stable intent ID, retains ambiguous outcome', async () => {

@@ -1,6 +1,12 @@
 import Foundation
 import Observation
 
+public extension ContextItem {
+    var isOriginalTimeUnknown: Bool { metadata["occurrenceTime"]?.stringValue == "unknown" }
+    var timeLabel: String { isOriginalTimeUnknown ? "Imported / observed" : "Occurred" }
+    var displayTime: String { isOriginalTimeUnknown ? "\(occurredAt) · imported / observed; original time unknown" : occurredAt }
+}
+
 @MainActor @Observable public final class ContextSearch {
     public private(set) var result: SearchResult?
     public private(set) var originals: [ContextItem] = []

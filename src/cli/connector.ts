@@ -1,21 +1,12 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { isAbsolute } from 'node:path';
-import { z } from 'zod';
-import { IdSchema, RuntimeResultSchema, type RuntimeResult, type RuntimeTask } from '../contracts/index.js';
+import { RuntimeResultSchema, type RuntimeResult, type RuntimeTask } from '../contracts/index.js';
 import { AnywhereApiError, AnywhereClient } from '../client/index.js';
 import { readProtectedJson } from '../client/config.js';
 
-const AbsolutePath = z.string().min(1).refine(isAbsolute);
-export const ConnectorConfigSchema = z.object({
-  sourceId: IdSchema,
-  binary: AbsolutePath,
-  targets: z.array(z.object({ id: IdSchema, agentId: IdSchema, cwd: AbsolutePath.optional() }).strict()).min(1).max(100),
-  timeoutMs: z.number().int().positive().max(300_000).optional(),
-  env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string()).optional(),
-}).strict().refine(value => new Set(value.targets.map(target => target.id)).size === value.targets.length);
-export type ConnectorConfig = z.infer<typeof ConnectorConfigSchema>;
+import {ConnectorConfigSchema,type ConnectorConfig} from '../contracts/connector.js';
+export {ConnectorConfigSchema,type ConnectorConfig} from '../contracts/connector.js';
 export interface NativeRuntime { execute(task: RuntimeTask): Promise<RuntimeResult>; }
-export interface ConnectorOptions { once?: boolean; pollMs?: number; signal?: AbortSignal; runtime?: NativeRuntime; }
+export interface ConnectorOptions { once?: boolean; pollMs?: number; signal?: AbortSignal; runtime?: NativeRuntime; discovery?:{tick():Promise<{adopted:number;unmapped:number;unavailable:number;uncertain:number}>}; }
 function validateConfig(value: unknown): ConnectorConfig {
   const result = ConnectorConfigSchema.safeParse(value);
   if (!result.success) throw new AnywhereApiError('configuration', 'Invalid connector configuration; provide an absolute local binary and unique selected target IDs with agent IDs');
@@ -30,9 +21,20 @@ export async function runConnector(client: AnywhereClient, input: ConnectorConfi
   if (!Number.isSafeInteger(pollMs) || pollMs < 100 || pollMs > 60_000) throw new AnywhereApiError('configuration', 'Connector polling interval must be 100–60000 milliseconds');
   const principal = await client.me();
   if (principal.subjectId !== config.sourceId) throw new AnywhereApiError('forbidden', 'Connector token source identity does not match its configured source ID', 403);
-  let runtime = options.runtime;
+  const runtime = options.runtime ?? new (await import('../infrastructure/runtime/herdr.js')).HerdrRuntime(config);
   const counts = { claimed: 0, completed: 0 };
   const seen = new Set<string>();
+  const discovery=config.memoryDiscovery?(options.discovery??new (await import('./native-history.js')).NativeHistoryDiscovery(client,config)):undefined;
+  let nextDiscovery=0,discoveryPending:Promise<void>|undefined,stopped=false;
+  const discover=()=>{
+    if(!discovery||discoveryPending||stopped||options.signal?.aborted||Date.now()<nextDiscovery)return;
+    nextDiscovery=Date.now()+30000;
+    discoveryPending=(async()=>{try{const result=await discovery.tick();if(result.unavailable||result.uncertain)console.error(`Anywhere native memory discovery: ${result.unavailable} unavailable, ${result.uncertain} uncertain`);}catch{console.error('Anywhere native memory discovery is unavailable');}})().finally(()=>{discoveryPending=undefined;});
+  };
+  const discoveryTimer=discovery&&!options.once?setInterval(discover,1000):undefined;
+  try{
+  discover();
+  if(options.once)await discoveryPending;
   while (!options.signal?.aborted) {
     const task = await client.claimRuntime(config.sourceId);
     if (task) {
@@ -47,10 +49,6 @@ export async function runConnector(client: AnywhereClient, input: ConnectorConfi
       if (!registered) {
         result = { state: 'failed', output: '', error: 'Runtime target resource is unavailable or does not map to a selected local target' };
       } else {
-        if (!runtime) {
-          const { HerdrRuntime } = await import('../infrastructure/runtime/herdr.js');
-          runtime = new HerdrRuntime(config);
-        }
         if (options.signal?.aborted) {
           result = { state: 'failed', output: '', error: 'Connector aborted before native execution; task was not dispatched' };
         } else {
@@ -65,4 +63,5 @@ export async function runConnector(client: AnywhereClient, input: ConnectorConfi
     catch (error) { if (options.signal?.aborted) break; throw error; }
   }
   return counts;
+  }finally{stopped=true;if(discoveryTimer)clearInterval(discoveryTimer);await discoveryPending;}
 }

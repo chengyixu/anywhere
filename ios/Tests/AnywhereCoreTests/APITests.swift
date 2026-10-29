@@ -100,6 +100,135 @@ import Testing
     #expect(input.projectId == "p")
 }
 
+@Suite(.serialized) struct OperationalWireTests {
+    @Test func socialControlsUseAuthenticatedEncodedPathsAndTypedPollBodies() async throws {
+        let fixture = SocialStatus(connectionId: "id /?#", platform: "wechat", state: "disabled", capabilities: [])
+        let waiting = WeChatLogin(loginId: "private-login", status: "wait", qrcodeUrl: "https://pair.example/private")
+        let confirmed = WeChatLogin(loginId: "private-login", status: "confirmed", scannerId: "scanner-1")
+        let wire = NativeURLProtocol.wire
+        wire.reset([try JSONEncoder().encode(fixture), try JSONEncoder().encode(fixture), try JSONEncoder().encode(waiting), try JSONEncoder().encode(confirmed)])
+        let client = try client()
+        #expect(try await client.socialStatus(id: "id /?#") == fixture)
+        #expect(try await client.reconnectSocial(id: "id /?#") == fixture)
+        #expect(try await client.beginWeChat(id: "id /?#") == waiting)
+        #expect(try await client.pollWeChat(id: "id /?#", input: WeChatPoll(loginId: waiting.loginId, verifyCode: "012345")) == confirmed)
+        let requests = wire.requests
+        #expect(requests.map(\.httpMethod) == ["GET", "POST", "POST", "POST"])
+        #expect(requests.map { $0.url!.absoluteString } == [
+            "https://core.example/api/socials/id%20%2F%3F%23/status",
+            "https://core.example/api/socials/id%20%2F%3F%23/reconnect",
+            "https://core.example/api/socials/id%20%2F%3F%23/wechat/login",
+            "https://core.example/api/socials/id%20%2F%3F%23/wechat/poll"
+        ])
+        #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer wire-scope" })
+        let body = try #require(requests.last?.httpBody)
+        #expect(try JSONDecoder().decode(WeChatPoll.self, from: body) == WeChatPoll(loginId: "private-login", verifyCode: "012345"))
+        #expect(requests.allSatisfy { $0.url?.query == nil })
+    }
+
+    @Test func scopedTokenCreationAndRevocationUseCanonicalWireContracts() async throws {
+        let issued = TokenResponse(id: "grant /?#", token: "shown-once")
+        let wire = NativeURLProtocol.wire
+        wire.reset([try JSONEncoder().encode(issued), Data(#"{"ok":true}"#.utf8)])
+        let client = try client()
+        let input = TokenInput(subjectId: "source-1", projectIds: ["project-1"], label: "Connector")
+        #expect(try await client.issueToken(input) == issued)
+        try await client.revokeToken(id: issued.id)
+        let requests = wire.requests
+        #expect(requests.map(\.httpMethod) == ["POST", "DELETE"])
+        #expect(requests.first?.url?.path == "/api/tokens")
+        #expect(requests.last?.url?.absoluteString == "https://core.example/api/tokens/grant%20%2F%3F%23")
+        #expect(try JSONDecoder().decode(TokenInput.self, from: #require(requests.first?.httpBody)) == input)
+        #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer wire-scope" })
+    }
+
+    @Test func terminalsUseGeneratedContractsAuthenticatedPathsAndSingleInputSubmission() async throws {
+        let session = TerminalSession(id: "terminal /?#", projectId: "p", threadId: "t", targetId: "target", sourceId: "source", mode: "observe", state: "opening", cols: 100, rows: 30, cursor: 0)
+        let page = TerminalPage(session: session, frames: [], hasMore: false)
+        let wire = NativeURLProtocol.wire
+        wire.reset(try [JSONEncoder().encode(session), JSONEncoder().encode(page), JSONEncoder().encode(session), JSONEncoder().encode(session)])
+        let client = try client()
+        let input = TerminalOpenInput(requestId: "open-1", projectId: "p", threadId: "t", targetId: "target", mode: "observe", cols: 100, rows: 30)
+        #expect(try await client.openTerminal(input) == session)
+        #expect(try await client.terminalPage(id: session.id, after: 7) == page)
+        let command: TerminalInput = .object(["commandId": .string("command-1"), "text": .string("\u{1b}[A\r")])
+        #expect(try await client.terminalInput(id: session.id, input: command) == session)
+        #expect(try await client.closeTerminal(id: session.id) == session)
+        let requests = wire.requests
+        #expect(requests.map(\.httpMethod) == ["POST", "GET", "POST", "POST"])
+        #expect(requests.map { $0.url!.absoluteString } == [
+            "https://core.example/api/terminals",
+            "https://core.example/api/terminals/terminal%20%2F%3F%23?after=7",
+            "https://core.example/api/terminals/terminal%20%2F%3F%23/input",
+            "https://core.example/api/terminals/terminal%20%2F%3F%23/close"
+        ])
+        #expect(try JSONDecoder().decode(TerminalOpenInput.self, from: #require(requests[0].httpBody)) == input)
+        #expect(try JSONDecoder().decode(TerminalInput.self, from: #require(requests[2].httpBody)) == command)
+        #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer wire-scope" })
+    }
+
+    @Test func telegramCredentialAndWeChatCancellationUseProtectedTypedBodies() async throws {
+        let wire = NativeURLProtocol.wire
+        wire.reset([try ContractFixtures.load().raw("Resource"), Data(#"{"ok":true}"#.utf8)])
+        let client = try client()
+        _ = try await client.saveTelegramCredential(id: "social /?#", input: TelegramCredentialInput(token: "test-only-token"))
+        try await client.cancelWeChat(id: "social /?#", loginId: "private-login")
+        let requests = wire.requests
+        #expect(requests.map(\.httpMethod) == ["POST", "POST"])
+        #expect(requests.map { $0.url!.absoluteString } == ["https://core.example/api/socials/social%20%2F%3F%23/telegram/credential", "https://core.example/api/socials/social%20%2F%3F%23/wechat/cancel"])
+        #expect(try JSONDecoder().decode(TelegramCredentialInput.self, from: #require(requests[0].httpBody)).token == "test-only-token")
+        #expect(try JSONDecoder().decode(WeChatPoll.self, from: #require(requests[1].httpBody)) == WeChatPoll(loginId: "private-login"))
+        #expect(requests.allSatisfy { $0.url?.query == nil && $0.value(forHTTPHeaderField: "Authorization") == "Bearer wire-scope" })
+    }
+
+    private func client() throws -> AnywhereAPI {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [NativeURLProtocol.self]
+        return AnywhereAPI(connection: try CoreConnection(origin: "https://core.example", token: "wire-scope"), transport: URLSessionTransport(configuration: configuration))
+    }
+}
+
+private final class NativeURLProtocol: URLProtocol, @unchecked Sendable {
+    static let wire = NativeWire()
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "core.example" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        var captured = request
+        if captured.httpBody == nil, let stream = captured.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var bytes = Data()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                guard count > 0 else { break }
+                bytes.append(buffer, count: count)
+            }
+            captured.httpBody = bytes
+        }
+        let data = Self.wire.reply(to: captured)
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json", "Cache-Control": "no-store"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+private final class NativeWire: @unchecked Sendable {
+    private let lock = NSLock()
+    private var replies: [Data] = []
+    private var captured: [URLRequest] = []
+    var requests: [URLRequest] { lock.withLock { captured } }
+    func reset(_ replies: [Data]) { lock.withLock { self.replies = replies; captured = [] } }
+    func reply(to request: URLRequest) -> Data {
+        lock.withLock {
+            captured.append(request)
+            return replies.isEmpty ? Data() : replies.removeFirst()
+        }
+    }
+}
+
 private actor CapturingTransport: HTTPTransport {
     let response: Data
     let status: Int

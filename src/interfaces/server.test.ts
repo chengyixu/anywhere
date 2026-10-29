@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 const baseEnv = { ANYWHERE_DATABASE_URL: 'postgresql://user:pass@localhost/anywhere', ANYWHERE_HOST: '127.0.0.1', ANYWHERE_PORT: '3456' };
+test('server startup config owner identity comes only from a successfully persisted admin principal', async () => {
+  const { readServerConfig } = await import('./server.js');
+  const config=readServerConfig({...baseEnv,ANYWHERE_OWNER_ID:'owner'});
+  assert.equal(config.bootstrap,undefined);
+});
+
 test('server config rejects incomplete credentials, implicit bootstrap and invalid origins without reading ambient provider env', async () => {
   const { readServerConfig } = await import('./server.js');
   assert.throws(() => readServerConfig({}), { code: 'SERVER_UNCONFIGURED' });
@@ -45,21 +51,20 @@ test('HTTP shutdown closes active event streams without waiting for a client dis
 
 test('worker supervisor recovers once, serializes ticks, reports failures and stops cleanly', async () => {
   const { startWorkerSupervisor } = await import('./worker.js');
-  let recovered = 0, active = 0, calls = 0, maxActive = 0, errors = 0, indexed = 0;
+  let recovered = 0, active = 0, calls = 0, maxActive = 0, errors = 0;
   let notify!: () => void;
   const observed = new Promise<void>(r => { notify = r; });
   const supervisor = startWorkerSupervisor({
     recover: async () => { recovered++; return 0; },
     tick: async () => { calls++; active++; maxActive = Math.max(maxActive, active); await new Promise(r => setTimeout(r, 3)); active--; if (calls === 1) throw new Error('controlled failure'); if (calls >= 3) notify(); return false; },
-    indexPending: async () => { indexed++; return 0; },
   }, { intervalMs: 2, onError: () => { errors++; } });
   await observed; await supervisor.stop(); const before = calls;
   await new Promise(r => setTimeout(r, 10));
-  assert.equal(recovered, 1); assert.equal(maxActive, 1); assert.equal(errors, 1); assert.ok(indexed >= 1); assert.equal(calls, before);
+  assert.equal(recovered, 1); assert.equal(maxActive, 1); assert.equal(errors, 1); assert.equal(calls, before);
 });
 
 test('worker does not claim runs when startup recovery fails', async () => {
   const { startWorkerSupervisor } = await import('./worker.js'); let ticks = 0, errors = 0;
-  const worker = startWorkerSupervisor({ recover: async () => { throw new Error('DB unavailable'); }, tick: async () => { ticks++; return false; }, indexPending: async () => 0 }, { intervalMs: 1, onError: () => { errors++; } });
+  const worker = startWorkerSupervisor({ recover: async () => { throw new Error('DB unavailable'); }, tick: async () => { ticks++; return false; } }, { intervalMs: 1, onError: () => { errors++; } });
   await worker.done; await worker.stop(); assert.equal(ticks, 0); assert.equal(errors, 1);
 });

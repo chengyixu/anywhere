@@ -1,4 +1,7 @@
 import { isAbsolute, resolve } from 'node:path';
+import {randomUUID,createHash} from 'node:crypto';
+import {Api} from 'grammy';
+import {TerminalBroker} from '../application/terminals.js';
 import { fileURLToPath } from 'node:url';
 import { pathToFileURL } from 'node:url';
 import { serve } from '@hono/node-server';
@@ -9,23 +12,27 @@ import { AppError, type Store } from '../domain/ports.js';
 import { PostgresStore, bootstrapToken, migrate } from '../infrastructure/postgres/store.js';
 import { GemmaEmbeddings, type GemmaConfig } from '../infrastructure/embeddings/gemma.js';
 import { MagpieArchiveReader, type MagpieArchiveConfig } from '../infrastructure/magpie/archive.js';
+import { MagpieHistoryReader } from '../infrastructure/magpie/history.js';
 import { PiAgentRunner, type PiAgentConfig } from '../infrastructure/pi/runner.js';
 import { createApp } from './app.js';
 import { startWorkerSupervisor } from './worker.js';
 import { startMaintenance } from './maintenance.js';
+import {startIndexSupervisor} from './indexer.js';
 import { ChannelManager } from '../channels/manager.js';
 import { PostgresChannelState, PostgresChannelSecrets } from '../infrastructure/channel-state/index.js';
 import { createSocialSupervisor } from '../infrastructure/channel-state/supervisor.js';
 import {SocialControl} from './social-control.js';
 import {WeixinQrLogin} from '../channels/weixin-qr.js';
-import {AttachmentStore} from '../infrastructure/attachments/index.js';
+import {AttachmentStore,LocalMediaExtractor,type LocalMediaExtractorOptions} from '../infrastructure/attachments/index.js';
+import {loadServerEnvironment} from './secrets.js';
+import {createSocialMedia} from '../infrastructure/attachments/social.js';
 import {SshMagpieArchiveReader,type SshMagpieArchiveConfig} from '../infrastructure/magpie/ssh-archive.js';
 
 export interface ServerConfig {
   databaseUrl: string; schema?: string; host: string; port: number; corsOrigins: string[]; webRoot?: string;
   migrate: boolean; worker: boolean; workerIntervalMs: number;
   bootstrap?: { principal: Principal; token: string };
-  channelKey?: Buffer; channelOwnerId?: string; stateDir?:string;
+  channelKey?: Buffer; channelOwnerId?: string; stateDir?:string; extractor?:LocalMediaExtractorOptions;
   agent?: Omit<PiAgentConfig, 'store'>; archive?: MagpieArchiveConfig; archiveSsh?:SshMagpieArchiveConfig; embeddings?: GemmaConfig;
 }
 export interface ServerRuntime { store: Store; service: AnywhereService; config: ServerConfig; }
@@ -69,7 +76,7 @@ export function readServerConfig(env: NodeJS.ProcessEnv): ServerConfig {
   }
   if (requiredGroup(env, ['MAGPIE_API_URL', 'MAGPIE_API_KEY', 'MAGPIE_MODEL'])) {
     if (!env.ANYWHERE_STATE_DIR?.trim()) throw new AppError('SERVER_UNCONFIGURED', 'ANYWHERE_STATE_DIR is required for persistent Pi sessions', 503);
-    config.agent = { apiUrl: url(env.MAGPIE_API_URL!, 'MAGPIE_API_URL'), apiKey: env.MAGPIE_API_KEY!, model: env.MAGPIE_MODEL!, sessionDir: resolve(env.ANYWHERE_STATE_DIR, 'pi-sessions'), sourceId: env.ANYWHERE_PI_SOURCE_ID ?? 'hosted-pi', timeoutMs: number(env, 'ANYWHERE_AGENT_TIMEOUT_MS', 120000, 1, 3600000) };
+    config.agent = { apiUrl: url(env.MAGPIE_API_URL!, 'MAGPIE_API_URL'), apiKey: env.MAGPIE_API_KEY!, model: env.MAGPIE_MODEL!, sessionDir: resolve(env.ANYWHERE_STATE_DIR, 'pi-sessions'), agentDir: env.ANYWHERE_PI_AGENT_DIR ? resolve(env.ANYWHERE_PI_AGENT_DIR) : undefined, timeoutMs: number(env, 'ANYWHERE_AGENT_TIMEOUT_MS', 120000, 1, 3600000) };
   }
   if (requiredGroup(env, ['MAGPIE_ADMIN_URL', 'MAGPIE_ADMIN_KEY'])) config.archive = { adminUrl: url(env.MAGPIE_ADMIN_URL!, 'MAGPIE_ADMIN_URL'), adminKey: env.MAGPIE_ADMIN_KEY!,cookieName:env.MAGPIE_ADMIN_COOKIE_NAME?.trim()||undefined };
   if(env.MAGPIE_ARCHIVE_SSH_HOST?.trim()){
@@ -85,6 +92,17 @@ export function readServerConfig(env: NodeJS.ProcessEnv): ServerConfig {
     config.channelKey=key;config.channelOwnerId=env.ANYWHERE_OWNER_ID;
   }
   if(env.ANYWHERE_STATE_DIR?.trim())config.stateDir=resolve(env.ANYWHERE_STATE_DIR);
+  const pdf=requiredGroup(env,['ANYWHERE_PDFTOTEXT_PATH','ANYWHERE_PDFINFO_PATH']);
+  const ocr=requiredGroup(env,['ANYWHERE_TESSERACT_PATH','ANYWHERE_TESSDATA_PATH','ANYWHERE_OCR_LANGUAGES']);
+  const speech=requiredGroup(env,['ANYWHERE_FFMPEG_PATH','ANYWHERE_FFPROBE_PATH','ANYWHERE_WHISPER_PATH','ANYWHERE_WHISPER_MODEL_PATH']);
+  if(pdf||ocr||speech){
+    if(!config.stateDir)throw new AppError('SERVER_UNCONFIGURED','ANYWHERE_STATE_DIR is required for local extraction',503);
+    const languages=(env.ANYWHERE_OCR_LANGUAGES??'').split(',').map(v=>v.trim()).filter(Boolean);
+    if(ocr&&(!languages.length||languages.some(v=>!['eng','chi_sim','chi_tra'].includes(v))))throw new AppError('INVALID_CONFIG','Select installed OCR language data');
+    const paths=[...(pdf?[env.ANYWHERE_PDFTOTEXT_PATH!,env.ANYWHERE_PDFINFO_PATH!]:[]),...(ocr?[env.ANYWHERE_TESSERACT_PATH!,env.ANYWHERE_TESSDATA_PATH!]:[]),...(speech?[env.ANYWHERE_FFMPEG_PATH!,env.ANYWHERE_FFPROBE_PATH!,env.ANYWHERE_WHISPER_PATH!,env.ANYWHERE_WHISPER_MODEL_PATH!]:[])];
+    if(paths.some(v=>!isAbsolute(v)||v.includes('\0')))throw new AppError('INVALID_CONFIG','Extractor paths must be explicit and absolute');
+    config.extractor={tempRoot:resolve(config.stateDir,'extraction-jobs'),...(pdf?{pdf:{pdftotextPath:env.ANYWHERE_PDFTOTEXT_PATH!,pdfinfoPath:env.ANYWHERE_PDFINFO_PATH!}}:{}),...(ocr?{ocr:{tesseractPath:env.ANYWHERE_TESSERACT_PATH!,tessdataPath:env.ANYWHERE_TESSDATA_PATH!,languages}}:{}),...(speech?{speech:{ffmpegPath:env.ANYWHERE_FFMPEG_PATH!,ffprobePath:env.ANYWHERE_FFPROBE_PATH!,whisperPath:env.ANYWHERE_WHISPER_PATH!,modelPath:env.ANYWHERE_WHISPER_MODEL_PATH!,language:'auto' as const}}:{})};
+  }
   return config;
 }
 export async function closeHttpServer(server: ReturnType<typeof serve>): Promise<void> {
@@ -92,7 +110,7 @@ export async function closeHttpServer(server: ReturnType<typeof serve>): Promise
   if ('closeAllConnections' in server) server.closeAllConnections();
   await closed;
 }
-export async function startServer(config: ServerConfig, hooks: ServerHooks = {}) {
+export async function startServer(config: ServerConfig, hooks: ServerHooks = {}, environment:NodeJS.ProcessEnv=process.env) {
   const pool = new Pool({ connectionString: config.databaseUrl, connectionTimeoutMillis: 10000 });
   const store = new PostgresStore(pool, { schema: config.schema });
   let extension: ServerExtension | undefined;
@@ -100,33 +118,46 @@ export async function startServer(config: ServerConfig, hooks: ServerHooks = {})
     if (config.migrate) await migrate(pool, { schema: config.schema });
     if (!await store.health()) throw new AppError('DATABASE_UNAVAILABLE', 'Configured database is unavailable', 503);
     if (config.bootstrap) await bootstrapToken(store, config.bootstrap.principal, config.bootstrap.token);
-    const attachments=config.stateDir?new AttachmentStore({pool,store,schema:config.schema,root:resolve(config.stateDir,'attachments')}):undefined;
-    const service = new AnywhereService({ store,attachments, archive: config.archive ? new MagpieArchiveReader(config.archive) : config.archiveSsh?new SshMagpieArchiveReader(config.archiveSsh):undefined, embeddings: config.embeddings ? new GemmaEmbeddings(config.embeddings) : undefined, agent: config.agent ? new PiAgentRunner(config.agent) : undefined });
+    const attachments=config.stateDir?new AttachmentStore({pool,store,schema:config.schema,root:resolve(config.stateDir,'attachments'),extractor:config.extractor?new LocalMediaExtractor(config.extractor):undefined}):undefined;
+    const owners = config.archive ? await store.ownerPrincipals() : [];
+    const ownerIds = [...new Set(owners.map(principal => principal.ownerId))];
+    const magpieOwnerId = ownerIds.length === 1 ? ownerIds[0] : undefined;
+    const magpieHistory = config.archive ? new MagpieHistoryReader({ ...config.archive, ...(magpieOwnerId ? { contextOwnerId: magpieOwnerId } : {}) }) : undefined;
+    const service = new AnywhereService({ store,attachments, history: magpieHistory, magpieContext: magpieHistory, magpieOwnerId, archive: config.archive ? new MagpieArchiveReader(config.archive) : config.archiveSsh?new SshMagpieArchiveReader(config.archiveSsh):undefined, embeddings: config.embeddings ? new GemmaEmbeddings(config.embeddings) : undefined, agent: config.agent ? new PiAgentRunner(config.agent) : undefined });
     extension = await hooks.start?.({ store, service, config });
-    const channelSecrets=config.channelKey?new PostgresChannelSecrets(pool,{schema:config.schema,key:config.channelKey}):undefined;
+    const channelSecrets=config.channelKey?new PostgresChannelSecrets(pool,{schema:config.schema,key:config.channelKey,environment}):undefined;
     const manager=channelSecrets?new ChannelManager({
       state:new PostgresChannelState(pool,{schema:config.schema}),secrets:channelSecrets,
       authorize:route=>service.authorizeSocial(route),admit:input=>service.admitSocial(input),
+      media:attachments?createSocialMedia({pool,store,attachments,schema:config.schema}):undefined,
     }):undefined;
-    const socialControl=manager&&channelSecrets?new SocialControl({store,manager,qrFactory:resource=>{
+    const socialControl=manager&&channelSecrets?new SocialControl({store,manager,telegramSetup:async(resource,token)=>{
+      let identity:{id:number};try{identity=await new Api(token,{timeoutSeconds:15}).getMe();}catch{throw new AppError('TELEGRAM_CREDENTIAL_REJECTED','Telegram could not verify the supplied bot credential',400);}
+      const accountId=String(identity.id);if(typeof resource.config.accountId==='string'&&resource.config.accountId!==accountId)throw new AppError('ACCOUNT_IDENTITY_CHANGED','Create a new connection for a different bot account',409);
+      const pinned=(await pool.query<{account_id:string}>(`SELECT account_id FROM ${store.schema}.channel_identity WHERE connection_id=$1`,[resource.id])).rows[0];if(pinned&&pinned.account_id!==`telegram:${accountId}`)throw new AppError('ACCOUNT_IDENTITY_CHANGED','Create a new connection for a different bot account',409);
+      const credentialRef=`TG_${createHash('sha256').update(resource.id+randomUUID()).digest('hex').toUpperCase()}`;await channelSecrets.saveCredential(credentialRef,token);return{accountId,credentialRef};
+    },qrFactory:resource=>{
       const ref=resource.config.credentialRef;if(typeof ref!=='string')throw new AppError('INVALID_CONFIG','Protected WeChat credential reference required');
-      return new WeixinQrLogin({credentialRef:ref,appId:typeof resource.config.appId==='string'?resource.config.appId:'bot',clientVersion:typeof resource.config.clientVersion==='string'?resource.config.clientVersion:'2.4.10'},channelSecrets);
+      const stagedRef=`WX_${createHash('sha256').update(resource.id+randomUUID()).digest('hex').toUpperCase()}`;
+      return new WeixinQrLogin({credentialRef:stagedRef,appId:typeof resource.config.appId==='string'?resource.config.appId:'bot',clientVersion:typeof resource.config.clientVersion==='string'?resource.config.clientVersion:'2.4.10'},channelSecrets);
     }}):undefined;
     const socials=manager?createSocialSupervisor({principal:{ownerId:config.channelOwnerId!,subjectId:'social-supervisor',admin:true,projectIds:[]},service,manager}):undefined;
-    const app = createApp({ store, service, corsOrigins: config.corsOrigins, webRoot: config.webRoot,attachments,socialControl,telegramWebhook:manager?(id,secret,update)=>manager.acceptTelegramWebhook(id,secret,update):undefined });
+    const terminals=new TerminalBroker(store);const terminalSweep=setInterval(()=>terminals.sweep(),1000);terminalSweep.unref();
+    const app = createApp({ store, service, terminals, corsOrigins: config.corsOrigins, webRoot: config.webRoot,attachments,socialControl,telegramWebhook:manager?(id,secret,update)=>manager.acceptTelegramWebhook(id,secret,update):undefined });
     const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port });
     await new Promise<void>((ready, reject) => { if (server.listening) ready(); else { server.once('listening', ready); server.once('error', reject); } });
     const worker = config.worker ? startWorkerSupervisor(service, { intervalMs: config.workerIntervalMs }) : undefined;
+    const indexer=config.worker?startIndexSupervisor(service):undefined;
     const maintenance=config.worker?startMaintenance({
       refreshArchive:async()=>{const result=await service.refreshArchives();if(result.errors.length)console.error(`Anywhere archive refresh: ${result.errors.length} binding(s) unavailable`);},
-      index:async()=>{await service.indexPending();},
       socials:async()=>{await socials?.tick();},
     }):undefined;
     let closing: Promise<void> | undefined;
     return { app, server, store, service, close() {
       closing ??= (async () => {
+        clearInterval(terminalSweep);terminals.stop();
         const closed = closeHttpServer(server);
-        await worker?.stop(); await maintenance?.stop(); await socials?.stop(); await socialControl?.stop(); await extension?.stop(); await closed; await store.close();
+        await Promise.all([worker?.stop(),maintenance?.stop(),indexer?.stop()]); await socials?.stop(); await socialControl?.stop(); await extension?.stop(); await closed; await store.close();
       })();
       return closing;
     } };
@@ -134,7 +165,9 @@ export async function startServer(config: ServerConfig, hooks: ServerHooks = {})
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    const runtime = await startServer(readServerConfig(process.env));
+    const environment=await loadServerEnvironment(process.env);
+    // Channel references resolve from this same explicit protected environment.
+    const runtime = await startServer(readServerConfig(environment), {}, environment);
     const address = runtime.server.address();
     console.log(`Anywhere listening on ${typeof address === 'object' && address ? `${address.address}:${address.port}` : 'configured address'}`);
     const shutdown = () => { void runtime.close().then(() => { process.exitCode = 0; }, () => { console.error('Anywhere shutdown failed'); process.exitCode = 1; }); };

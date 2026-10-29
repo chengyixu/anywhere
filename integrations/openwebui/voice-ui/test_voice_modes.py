@@ -1,0 +1,44 @@
+"""Pinned native voice UI seams. Behavioral coverage lives in voice-modes.test.ts."""
+import os
+import hashlib
+import json
+from pathlib import Path
+import unittest
+
+HERE = Path(__file__).resolve().parent
+SOURCE = Path(os.environ['OPENWEBUI_SOURCE']) if os.environ.get('OPENWEBUI_SOURCE') else None
+
+class ReviewedPatchContract(unittest.TestCase):
+    def test_patch_integrity_and_upstream_pin(self):
+        manifest = json.loads((HERE / 'manifest.json').read_text())
+        patch = (HERE / 'voice-modes.patch').read_bytes()
+        self.assertEqual(manifest['upstream_version'], '0.12.4')
+        self.assertEqual(manifest['upstream_commit'], '33c1978d5bad52a31df75ea55143025dfad18d16')
+        self.assertEqual(hashlib.sha256(patch).hexdigest(), manifest['patch_sha256'])
+        self.assertEqual(len(manifest['files']), 5)
+        self.assertEqual(patch.count(b'diff --git '), 5)
+
+@unittest.skipUnless(SOURCE, 'OPENWEBUI_SOURCE is required for the explicit native-source gate')
+class NativeVoiceContract(unittest.TestCase):
+    maxDiff = 1200
+    def test_composer_and_overlay_share_always_visible_selector(self):
+        composer = (SOURCE / 'src/lib/components/chat/MessageInput.svelte').read_text()
+        overlay = (SOURCE / 'src/lib/components/chat/MessageInput/CallOverlay.svelte').read_text()
+        self.assertIn('<VoiceModeSelector', composer, 'composer has no explicit output selector')
+        self.assertIn('<VoiceModeSelector', overlay, 'active overlay must expose the same selector')
+        self.assertLess(composer.index('<VoiceModeSelector'), composer.index('<form'))
+
+    def test_native_capture_and_transcription_are_reused(self):
+        overlay = (SOURCE / 'src/lib/components/chat/MessageInput/CallOverlay.svelte').read_text()
+        self.assertEqual(overlay.count('new MediaRecorder('), 1)
+        self.assertEqual(overlay.count('await transcribeAudio('), 1)
+        self.assertIn('stopAllAudio($voiceMode === \'call\')', overlay)
+
+    def test_global_automatic_read_aloud_is_removed(self):
+        chat = (SOURCE / 'src/lib/components/chat/Chat.svelte').read_text()
+        self.assertNotIn('$settings.responseAutoPlayback &&', chat)
+        self.assertIn("$voiceMode !== 'call'", chat)
+        self.assertIn("($showCallOverlay && $voiceMode === 'text')", chat)
+
+if __name__ == '__main__':
+    unittest.main()

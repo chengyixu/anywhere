@@ -40,7 +40,7 @@ struct SearchView: View {
                         Button { selected = hit.item } label: {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(hit.item.text).lineLimit(5).foregroundStyle(.primary)
-                                Text("\(hit.item.role.capitalized) · \(hit.item.occurredAt)").font(.caption).foregroundStyle(.secondary)
+                                Text("\(hit.item.role.capitalized) · \(hit.item.displayTime)").font(.caption).foregroundStyle(.secondary)
                                 Text("Source \(hit.item.sourceId) · Archive \(hit.item.archiveId)").font(.caption2).foregroundStyle(.secondary)
                                 Text(hit.methods.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary)
                                 if hit.item.cut { Label("Original content is truncated", systemImage: "scissors").font(.caption).foregroundStyle(.secondary) }
@@ -103,7 +103,8 @@ struct EvidenceView: View {
                 LabeledContent("Native session", value: item.nativeSessionId)
                 LabeledContent("Archive", value: item.archiveId)
                 LabeledContent("Context ID", value: item.id)
-                LabeledContent("Occurred", value: item.occurredAt)
+                LabeledContent(item.timeLabel, value: item.occurredAt)
+                if item.isOriginalTimeUnknown { Text("Original occurrence time is unknown.").foregroundStyle(.secondary) }
                 LabeledContent("Sequence", value: String(item.sequence))
                 if !item.metadata.isEmpty {
                     Text((try? ConfigurationEditor.format(item.metadata)) ?? "Metadata unavailable")

@@ -59,7 +59,7 @@ test('client validates shared request contract, scopes URLs, and sends bearer on
   assert.equal(requests[0]?.credentials, 'omit');
   assert.equal((await requests[0]?.json()).mode, 'discuss');
   assert.throws(
-    () => api.submitRun({ ...run, mode: 'work', targetId: undefined }),
+    () => api.submitRun({ ...run, mode: 'attach', targetId: undefined }),
     /target/i,
   );
   assert.equal(

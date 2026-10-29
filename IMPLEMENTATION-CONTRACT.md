@@ -16,6 +16,8 @@ All `/api/*` except `/api/health` require `Authorization: Bearer <Anywhere token
 - POST /api/bindings → SessionBindingInput → SessionBinding (has gatewaySessionId to send through Magpie)
 - POST /api/archive/sync → `{imported:number,bindings:number,errors:string[]}`; admin only, configured Magpie reader
 - POST /api/context/search → SearchQuery → SearchResult
+- GET /api/context/index/status?projectId=p → EmbeddingStatus, current model complete/pending/failed coverage
+- POST /api/context/index/rebuild → `{projectId}` → ReindexResult; admin-only explicit selected-model requeue
 - GET /api/context/:id?neighbors=2 → ContextItem[]
 - GET /api/context/catchup?projectId=p&consumer=s&limit=30 → ContextPage (does not acknowledge)
 - POST /api/context/ack → `{projectId,consumer,through}` → `{cursor:number}`

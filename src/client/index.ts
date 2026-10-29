@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import {
+  NativeHistoryAdoptInputSchema, HistoryInventorySchema, HistoryAdoptInputSchema, HistoryAdoptResultSchema,
   CursorAckSchema, CursorResultSchema, ArchiveSyncResultSchema, ContextItemSchema, ContextPageSchema,
   ErrorSchema, HealthSchema, IdSchema, OkSchema, PrincipalSchema, ResourceInputSchema,
   ResourceKindSchema, ResourcePatchSchema, ResourceSchema, RunInputSchema, RunSchema,
   RuntimeResultSchema, RuntimeTaskSchema, SearchQuerySchema, SearchResultSchema,
   SessionBindingInputSchema, SessionBindingSchema, SocialBindingInputSchema,
-  TokenInputSchema, TokenResponseSchema,
+  TokenInputSchema, TokenResponseSchema, TerminalOpenInputSchema,TerminalSessionSchema,TerminalPageSchema,TerminalInputSchema,TerminalTaskSchema,TerminalExchangeSchema,TerminalExchangeResultSchema,
 } from '../contracts/index.js';
 
 export interface ClientConfig { baseUrl: string; token: string; timeoutMs?: number; }
@@ -29,11 +30,11 @@ export class AnywhereClient {
   readonly #config: ClientConfig;
   constructor(config: ClientConfig) { this.#config = validateClientConfig(config); }
   #safe(message: string): string { return message.replaceAll(this.#config.token, '[redacted]'); }
-  async #request<T>(method: string, path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {
+  async #request<T>(method: string, path: string, schema: z.ZodType<T>, body?: unknown, signal?:AbortSignal): Promise<T> {
     let response: Response;
     try {
       response = await fetch(new URL(path, this.#config.baseUrl), {
-        method, redirect: 'manual', signal: AbortSignal.timeout(this.#config.timeoutMs ?? 30_000),
+        method, redirect: 'manual', signal: signal?AbortSignal.any([signal,AbortSignal.timeout(this.#config.timeoutMs??30_000)]):AbortSignal.timeout(this.#config.timeoutMs ?? 30_000),
         headers: { authorization: `Bearer ${this.#config.token}`, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
@@ -49,7 +50,13 @@ export class AnywhereClient {
     return parsed.data;
   }
   async health() { return this.#request('GET', '/api/health', HealthSchema); }
-  async me() { return this.#request('GET', '/api/me', PrincipalSchema); }
+  async me(signal?:AbortSignal) { return this.#request('GET', '/api/me', PrincipalSchema,undefined,signal); }
+  async openTerminal(input:z.input<typeof TerminalOpenInputSchema>){return this.#request('POST','/api/terminals',TerminalSessionSchema,TerminalOpenInputSchema.parse(input));}
+  async terminalPage(id:string,after=0,signal?:AbortSignal){return this.#request('GET',`/api/terminals/${encodeURIComponent(IdSchema.parse(id))}?after=${z.number().int().nonnegative().parse(after)}`,TerminalPageSchema,undefined,signal);}
+  async terminalInput(id:string,input:z.input<typeof TerminalInputSchema>){return this.#request('POST',`/api/terminals/${encodeURIComponent(IdSchema.parse(id))}/input`,TerminalSessionSchema,TerminalInputSchema.parse(input));}
+  async closeTerminal(id:string){return this.#request('POST',`/api/terminals/${encodeURIComponent(IdSchema.parse(id))}/close`,TerminalSessionSchema);}
+  async claimTerminal(sourceId:string,signal?:AbortSignal){return this.#request('POST',`/api/runtime/${encodeURIComponent(IdSchema.parse(sourceId))}/terminals/claim`,TerminalTaskSchema.nullable(),undefined,signal);}
+  async exchangeTerminal(sourceId:string,id:string,input:z.input<typeof TerminalExchangeSchema>,signal?:AbortSignal){return this.#request('POST',`/api/runtime/${encodeURIComponent(IdSchema.parse(sourceId))}/terminals/${encodeURIComponent(IdSchema.parse(id))}/exchange`,TerminalExchangeResultSchema,TerminalExchangeSchema.parse(input),signal);}
   async listResources(kind?: z.input<typeof ResourceKindSchema>) {
     const suffix = kind === undefined ? '' : `?${new URLSearchParams({ kind: ResourceKindSchema.parse(kind) })}`;
     return this.#request('GET', `/api/resources${suffix}`, ResourceSchema.array());
@@ -59,6 +66,9 @@ export class AnywhereClient {
     return this.#request('PATCH', `/api/resources/${encodeURIComponent(IdSchema.parse(id))}`, ResourceSchema, { patch: ResourcePatchSchema.parse(patch), revision: z.number().int().positive().parse(revision) });
   }
   async removeResource(id: string) { return this.#request('DELETE', `/api/resources/${encodeURIComponent(IdSchema.parse(id))}`, OkSchema); }
+  async historyInventory() { return this.#request('GET', '/api/history', HistoryInventorySchema); }
+  async adoptHistory(input: z.input<typeof HistoryAdoptInputSchema>) { return this.#request('POST', '/api/history/adopt', HistoryAdoptResultSchema, HistoryAdoptInputSchema.parse(input)); }
+  async adoptNativeHistory(sourceId: string, input: z.input<typeof NativeHistoryAdoptInputSchema>) { return this.#request('POST', `/api/sources/${encodeURIComponent(IdSchema.parse(sourceId))}/history/adopt`, HistoryAdoptResultSchema, NativeHistoryAdoptInputSchema.parse(input)); }
   async listBindings() { return this.#request('GET', '/api/bindings', SessionBindingSchema.array()); }
   async bindSession(input: z.input<typeof SessionBindingInputSchema>) { return this.#request('POST', '/api/bindings', SessionBindingSchema, SessionBindingInputSchema.parse(input)); }
   async search(input: z.input<typeof SearchQuerySchema>) { return this.#request('POST', '/api/context/search', SearchResultSchema, SearchQuerySchema.parse(input)); }
@@ -71,8 +81,11 @@ export class AnywhereClient {
     return this.#request('GET', `/api/context/catchup?${params}`, ContextPageSchema);
   }
   async ack(input: z.input<typeof CursorAckSchema>) { return this.#request('POST', '/api/context/ack', CursorResultSchema, CursorAckSchema.parse(input)); }
-  async listRuns(threadId?: string) {
-    const suffix = threadId === undefined ? '' : `?${new URLSearchParams({ threadId: IdSchema.parse(threadId) })}`;
+  async listRuns(threadId?: string, requestId?: string) {
+    const params = new URLSearchParams();
+    if (threadId !== undefined) params.set('threadId', IdSchema.parse(threadId));
+    if (requestId !== undefined) params.set('requestId', IdSchema.parse(requestId));
+    const suffix = params.size ? `?${params}` : '';
     return this.#request('GET', `/api/runs${suffix}`, RunSchema.array());
   }
   async submitRun(input: z.input<typeof RunInputSchema>) { return this.#request('POST', '/api/runs', RunSchema, RunInputSchema.parse(input)); }

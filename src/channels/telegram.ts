@@ -85,21 +85,29 @@ export class TelegramTransport extends ChannelLifecycle {
     else if (message.message_thread_id !== undefined) { route.topicId = numericId(message.message_thread_id, true); route.topicKind = 'message_thread'; }
     if (!await this.deps.authorize(route)) { result.denied++; return; }
     await this.requireLease();
-    let text = typeof message.text === 'string' ? message.text : typeof message.caption === 'string' ? message.caption : '';
-    const media = !!(message.photo || message.document || message.video || message.audio || message.voice || message.video_note || message.sticker || message.animation);
-    if (media) {
-      if (this.deps.media?.telegram) {
-        let extracted: string;
-        try { extracted = await this.deps.media.telegram(update, this.api!, this.controller.signal); }
-        catch { throw new ChannelError('MEDIA_UNAVAILABLE', 'Telegram media extraction unavailable'); }
-        text = [text, extracted].filter(Boolean).join('\n');
-      } else { result.unsupported++; this.view.code = 'MEDIA_UNSUPPORTED'; }
-    }
-    if (!text.trim()) { if (!media) result.unsupported++; return; }
     if (!Number.isFinite(message.date)) { result.unsupported++; return; }
     const occurredAt = new Date(message.date * 1000);
     if (!Number.isFinite(occurredAt.getTime())) { result.unsupported++; return; }
-    const input: SocialInput = { ...route, eventId: numericId(update.update_id, true), messageId: numericId(message.message_id, true), text, occurredAt: occurredAt.toISOString(), replyState: { accountId: this.view.accountId } };
+    const eventId = numericId(update.update_id, true); const messageId = numericId(message.message_id, true);
+    let text = typeof message.text === 'string' ? message.text : typeof message.caption === 'string' ? message.caption : '';
+    let attachmentIds: string[] | undefined;
+    const media = !!(message.photo || message.document || message.video || message.audio || message.voice || message.video_note || message.sticker || message.animation);
+    if (media) {
+      if (this.deps.media?.telegram) {
+        try {
+          const extracted = await this.deps.media.telegram(update, this.api!, this.controller.signal, { route, eventId, messageId });
+          text = [text, typeof extracted === 'string' ? extracted : extracted.text].filter(Boolean).join('\n');
+          if (typeof extracted !== 'string' && extracted.attachmentIds.length) attachmentIds = extracted.attachmentIds;
+        } catch { throw new ChannelError('MEDIA_UNAVAILABLE', 'Telegram media extraction unavailable'); }
+      } else {
+        result.unsupported++; this.view.code = 'MEDIA_UNSUPPORTED';
+        text = [text, '[Telegram media omitted: original file retrieval is unavailable.]'].filter(Boolean).join('\n');
+      }
+    }
+    if (!text.trim() && attachmentIds?.length) text = 'Please consider the attached file.';
+    if (!text.trim()) { if (!media) result.unsupported++; return; }
+    if (!await this.deps.authorize(route)) { result.denied++; return; }
+    const input: SocialInput = { ...route, eventId, messageId, text, ...(attachmentIds ? { attachmentIds } : {}), occurredAt: occurredAt.toISOString(), replyState: { accountId: this.view.accountId } };
     await this.admit(input, result);
   }
   async acceptWebhook(secret: string | undefined, update: unknown): Promise<{ status: number; code?: string; result?: PollResult }> {

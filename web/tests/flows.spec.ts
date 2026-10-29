@@ -267,7 +267,7 @@ test('explicit runtime target, durable recovery, and session-only auth on a phon
   await page.getByLabel('Message').fill('Review the plan');
   await expect(
     page.getByRole('button', { name: 'Send message' }),
-  ).toBeDisabled();
+  ).toBeEnabled();
   await page.getByLabel('Runtime target').selectOption('s1');
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect(
@@ -299,6 +299,45 @@ test('explicit runtime target, durable recovery, and session-only auth on a phon
   ).toBe(true);
   await page.reload();
   await expect(page.getByLabel('Anywhere bearer token')).toHaveValue('');
+});
+
+test('Work uses hosted Pi with no registered native runtime and Discuss never carries its target', async ({ page }) => {
+  const api = await boundary(page);
+  api.resources.splice(api.resources.findIndex(value => value.id === 's1'), 1);
+  await connect(page);
+  await page.getByRole('button', { name: 'Work', exact: true }).click();
+  await expect(page.getByLabel('Runtime target')).toHaveValue('');
+  await expect(page.getByRole('option', { name: 'Hosted Pi (cloud default)', exact: true })).toHaveCount(1);
+  await page.getByLabel('Message').fill('Execute the idea from core memory');
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(page.getByText('The plan is stored and ready.', { exact: true })).toBeVisible();
+  expect(api.lastInput).toMatchObject({ projectId: 'p1', threadId: 't1', mode: 'work' });
+  expect(api.lastInput).not.toHaveProperty('targetId');
+  await expect(page.locator('.assistant-message strong')).toHaveText('Hosted Pi');
+  await page.getByRole('button', { name: 'Attach', exact: true }).click();
+  await page.getByLabel('Message').fill('Attach requires a native target');
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Discuss', exact: true }).click();
+  await expect(page.getByLabel('Runtime target')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect.poll(() => api.submissions).toBe(2);
+  expect(api.lastInput).toMatchObject({ mode: 'discuss' });
+  expect(api.lastInput).not.toHaveProperty('targetId');
+});
+
+test('returning from an optional native target to hosted Pi removes the target from Work requests', async ({ page }) => {
+  const api = await boundary(page);
+  await connect(page);
+  await page.getByRole('button', { name: 'Work', exact: true }).click();
+  await page.getByLabel('Runtime target').selectOption('s1');
+  await page.getByLabel('Runtime target').selectOption('');
+  await page.getByLabel('Message').fill('Execute in the cloud');
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect.poll(() => api.submissions).toBe(1);
+  expect(api.lastInput).toMatchObject({ mode: 'work' });
+  expect(api.lastInput).not.toHaveProperty('targetId');
 });
 
 test('context fetch shows original provenance, truncation, and semantic unavailability', async ({

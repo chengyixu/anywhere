@@ -30,6 +30,14 @@ async function withApi(options: { subjectId?: string; task?: unknown; failComple
   finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 }
 
+test('native connector rejects missing socket before claiming any durable task', async () => {
+  const {runConnector}=await import('./connector.js');
+  await withApi({},async(client,calls)=>{
+    await assert.rejects(runConnector(client,config,{once:true}),{code:'runtime_unconfigured'});
+    assert.equal(calls.some(call=>call.path.endsWith('/claim')),false);
+  });
+});
+
 test('connector claims outbound work only for its source identity and completes once through the runtime contract', async () => {
   const modulePath = './connector.js'; const module = await import(modulePath).catch(() => undefined);
   assert.equal(typeof module?.runConnector, 'function', 'runtime connector exists');
@@ -121,8 +129,8 @@ test('actual connector CLI uses the shared Herdr runtime with literal harmless a
   const root = await mkdtemp(fileURLToPath(new URL('.test-connector-', import.meta.url)));
   const binary = join(root, 'controlled-herdr.cjs'); const log = join(root, 'argv.json'); const path = join(root, 'connector.json');
   try {
-    await writeFile(binary, `#!${process.execPath}\nconst fs=require('node:fs'); fs.writeFileSync(process.env.LOG, JSON.stringify({ argv: process.argv.slice(2), ambient: process.env.ANYWHERE_TOKEN })); console.log(JSON.stringify({result:{agent:{terminal_id:'controlled-agent',agent_status:'done',completion_seq:1}}}));\n`, { mode: 0o700 });
-    await writeFile(path, JSON.stringify({ ...config, binary, timeoutMs: 5000, env: { LOG: log } }), { mode: 0o600 });
+    await writeFile(binary, `#!${process.execPath}\nconst fs=require('node:fs');const argv=process.argv.slice(2);const log=fs.existsSync(process.env.LOG)?JSON.parse(fs.readFileSync(process.env.LOG,'utf8')):[];log.push({argv,ambient:process.env.ANYWHERE_TOKEN});fs.writeFileSync(process.env.LOG,JSON.stringify(log));const agent={terminal_id:'controlled-agent',name:'controlled-agent',pane_id:'controlled-pane',workspace_id:'w1',tab_id:'w1:t1',focused:false,revision:1,agent_status:argv[1]==='get'&&log.length===1?'idle':'done',completion_seq:argv[1]==='get'&&log.length===1?1:2};if(argv[1]==='read')process.stdout.write('Native task completed');else console.log(JSON.stringify({result:{type:'agent_info',agent}}));\n`, { mode: 0o700 });
+    await writeFile(path, JSON.stringify({ ...config, binary, timeoutMs: 5000, env: { LOG: log, HERDR_SOCKET_PATH: join(root,'controlled.sock') } }), { mode: 0o600 });
     await withApi({}, async (_client, calls, baseUrl) => {
       const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli/main.ts', 'connector', '--connector-config', path, '--once'], {
         cwd: fileURLToPath(new URL('../../', import.meta.url)), env: { PATH: process.env.PATH, ANYWHERE_URL: baseUrl, ANYWHERE_TOKEN: 'connector-token' },
@@ -132,9 +140,22 @@ test('actual connector CLI uses the shared Herdr runtime with literal harmless a
       assert.equal(code, 0, stderr); assert.equal(stderr, ''); assert.deepEqual(JSON.parse(stdout), { claimed: 1, completed: 1 });
       assert.equal(calls[3]?.body.state, 'completed');
       const value = JSON.parse(await readFile(log, 'utf8'));
-      assert.deepEqual(value.argv, ['agent', 'prompt', 'controlled-agent', task.input, '--wait', '--timeout', '5000']); assert.equal(value.ambient, undefined);
+      assert.deepEqual(value.map((call:{argv:string[]})=>call.argv), [['agent','get','controlled-agent'],['agent', 'prompt', 'controlled-pane', task.input, '--wait', '--timeout', '5000'],['agent','read','controlled-pane','--source','recent-unwrapped','--lines','120'],['agent','get','controlled-pane']]);
+      assert.ok(value.every((call:{ambient?:string})=>call.ambient===undefined));
+      assert.match(calls[3]?.body.output,/Native task completed/);
     });
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('native memory discovery runs on an empty runtime queue only when explicitly enabled',async()=>{
+  const {runConnector}=await import('./connector.js');let discovered=0;
+  const discovery={async tick(){discovered++;return{adopted:1,unmapped:0,unavailable:0,uncertain:0};}};
+  await withApi({task:null},async(client)=>{
+    const runtime={async execute(){assert.fail('Empty queue must not execute native input');}};
+    await runConnector(client,config,{once:true,runtime,discovery});assert.equal(discovered,0);
+    const counts=await runConnector(client,{...config,memoryDiscovery:true},{once:true,runtime,discovery});
+    assert.equal(discovered,1);assert.deepEqual(counts,{claimed:0,completed:0});
+  });
 });
 
 test('connector loads only protected strict local whitelist configuration', async () => {

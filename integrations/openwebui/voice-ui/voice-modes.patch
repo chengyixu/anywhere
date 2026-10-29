@@ -1,0 +1,673 @@
+diff --git a/src/lib/stores/voiceMode.ts b/src/lib/stores/voiceMode.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/stores/voiceMode.ts
+@@ -0,0 +1,81 @@
++import { get, writable } from 'svelte/store';
++
++export type VoiceMode = 'call' | 'text';
++// Output preference only: selecting a mode never opens a microphone.
++export const voiceMode = writable<VoiceMode>('text');
++
++export const createVoiceCaptureRequest = (changed: (pending: boolean) => void) => {
++	let generation = 0;
++	let pending = false;
++	return {
++		cancel() {
++			generation++;
++			pending = false;
++			changed(false);
++		},
++		async start(request: () => Promise<MediaStream>) {
++			if (pending) return false;
++			const started = ++generation;
++			pending = true;
++			changed(true);
++			try {
++				const stream = await request();
++				stream.getTracks().forEach((track) => track.stop());
++				return started === generation;
++			} finally {
++				if (started === generation) {
++					pending = false;
++					changed(false);
++				}
++			}
++		}
++	};
++};
++
++export const createVoicePlaybackGate = (cancel = () => {}) => {
++	let mode = get(voiceMode);
++	let eligibleId: string | null = null;
++	let generation = 0;
++	const unsubscribe = voiceMode.subscribe((next) => {
++		if (next === mode) return;
++		mode = next;
++		eligibleId = null;
++		generation++;
++		cancel();
++	});
++	const allows = (id: string) => mode === 'call' && eligibleId !== null && eligibleId === id;
++	return {
++		begin(id: string, listening: boolean) {
++			generation++;
++			eligibleId = mode === 'call' && listening ? id : null;
++		},
++		allows,
++		checkpoint(id: string) {
++			const started = generation;
++			return () => started === generation && allows(id);
++		},
++		close() {
++			eligibleId = null;
++			generation++;
++			unsubscribe();
++		}
++	};
++};
++
++type SpeechVoiceInfo = { voiceURI: string; lang: string };
++const replyLanguage = (text: string) =>
++	/[぀-ヿ]/.test(text) ? 'ja-JP' : /[가-힯]/.test(text) ? 'ko-KR' : /[㐀-鿿]/.test(text) ? 'zh-CN' : null;
++const languageFamily = (lang: string) => lang.replace('_', '-').toLowerCase().split('-')[0];
++
++// Browser speech gives CJK text to the default English voice as silence (~100 ms, no audio) unless a matching voice or lang is set.
++export const chooseSpeechVoice = <T extends SpeechVoiceInfo>(voices: T[], voiceId: string | undefined, text: string): { voice?: T; lang?: string } => {
++	const configured = voices.find((voice) => voice.voiceURI === voiceId);
++	const lang = replyLanguage(text);
++	if (!lang) return { voice: configured };
++	if (configured && languageFamily(configured.lang) === languageFamily(lang)) return { voice: configured, lang: configured.lang };
++	const normalized = (voice: T) => voice.lang.replace('_', '-').toLowerCase();
++	const voice =
++		voices.find((candidate) => normalized(candidate) === lang.toLowerCase()) ??
++		voices.find((candidate) => languageFamily(candidate.lang) === languageFamily(lang));
++	return { voice, lang: voice ? voice.lang : lang };
++};
+diff --git a/src/lib/components/chat/Chat.svelte b/src/lib/components/chat/Chat.svelte
+--- a/src/lib/components/chat/Chat.svelte
++++ b/src/lib/components/chat/Chat.svelte
+@@ -70,6 +70,7 @@
+ 		isRasterImageContentType
+ 	} from '$lib/utils';
+ 	import { AudioQueue } from '$lib/utils/audio';
++	import { voiceMode, createVoicePlaybackGate } from '$lib/stores/voiceMode';
+ 	import { RealtimeCall, getBridgeTurnState, type BridgeSubmission } from '$lib/utils/realtime';
+ 	import { acquireWakeLock } from '$lib/utils/wakeLock';
+ 	import { routeAvatarAnimation } from '$lib/utils/voice-avatar';
+@@ -2496,8 +2497,13 @@
+ 	$: if (!$user && (bridge?.connected || bridge?.connecting)) bridge.end();
+ 	$: if (selectedModelIds && $models && $config) bridge?.syncModel();
+ 
++	const voicePlayback = createVoicePlaybackGate();
++	onDestroy(() => voicePlayback.close());
+ 	const dispatchCallOverlayAudio = (message, final = false) => {
+-		if (message.error || !$showCallOverlay || callMode !== 'current') {
++		if (
++			message.error || !$showCallOverlay || callMode !== 'current' ||
++			$voiceMode !== 'call' || !voicePlayback.allows(message.id)
++		) {
+ 			return;
+ 		}
+ 
+@@ -3558,10 +3564,7 @@
+ 				copyToClipboard(visibleContent);
+ 			}
+ 
+-			if ($settings.responseAutoPlayback && !$showCallOverlay && !bridge?.connected) {
+-				await tick();
+-				document.getElementById(`speak-button-${message.id}`)?.click();
+-			}
++			// Automatic speech belongs to an explicitly started Phone call only.
+ 
+ 			// Emit chat event for TTS (only when call overlay is active)
+ 			dispatchCallOverlayAudio(message, true);
+@@ -3978,7 +3981,7 @@
+ 
+ 		if (isGenerating) {
+ 			if (bridgeRequest) return { status: 'deferred' };
+-			if ($settings?.enableMessageQueue ?? true) {
++			if (($showCallOverlay && $voiceMode === 'text') || ($settings?.enableMessageQueue ?? true)) {
+ 				// Enqueue the request
+ 				const _files = structuredClone(files);
+ 				chatRequestQueues.update((q) => ({
+@@ -4269,6 +4272,7 @@
+ 		files = files.filter((item, index, array) => array.findIndex((i) => equal(i, item)) === index);
+ 
+ 		scrollToBottom();
++		voicePlayback.begin(responseMessageId, $showCallOverlay && callMode === 'current');
+ 		eventTarget.dispatchEvent(
+ 			new CustomEvent('chat:start', {
+ 				detail: {
+diff --git a/src/lib/components/chat/MessageInput.svelte b/src/lib/components/chat/MessageInput.svelte
+--- a/src/lib/components/chat/MessageInput.svelte
++++ b/src/lib/components/chat/MessageInput.svelte
+@@ -16,11 +16,10 @@
+ 	dayjs.extend(duration);
+ 	dayjs.extend(relativeTime);
+ 
+-	import { onMount, tick, getContext, createEventDispatcher } from 'svelte';
++	import { onMount, onDestroy, tick, getContext, createEventDispatcher } from 'svelte';
+ 
+ 	import { createPicker, getAuthToken } from '$lib/utils/google-drive-picker';
+ 	import { pickAndDownloadFile } from '$lib/utils/onedrive-file-picker';
+-	import { KokoroWorker } from '$lib/workers/KokoroWorker';
+ 
+ 	const dispatch = createEventDispatcher();
+ 
+@@ -41,7 +40,6 @@
+ 		showSettings,
+ 		showFileNavDir,
+ 		selectedTerminalId,
+-		TTSWorker,
+ 		temporaryChatEnabled
+ 	} from '$lib/stores';
+ 
+@@ -82,6 +80,8 @@
+ 
+ 	import InputMenu from './MessageInput/InputMenu.svelte';
+ 	import VoiceRecording from './MessageInput/VoiceRecording.svelte';
++	import VoiceModeSelector from './MessageInput/VoiceModeSelector.svelte';
++	import { voiceMode, createVoiceCaptureRequest } from '$lib/stores/voiceMode';
+ 	import ModelSelector from './ModelSelector.svelte';
+ 	import ModelControls from './MessageInput/ModelControls.svelte';
+ 
+@@ -104,7 +104,6 @@
+ 	import Mic from '../icons/Mic.svelte';
+ 
+ 	import InputVariablesModal from './MessageInput/InputVariablesModal.svelte';
+-	import Voice from '../icons/Voice.svelte';
+ 	import Terminal from '../icons/Terminal.svelte';
+ 	import IntegrationsMenu from './MessageInput/IntegrationsMenu.svelte';
+ 	import TerminalMenu from './MessageInput/TerminalMenu.svelte';
+@@ -936,6 +935,35 @@
+ 	$: if ($selectedTerminalId && selectedModelIds.length > 0 && terminalCapableModels.length === 0) {
+ 		selectedTerminalId.set(null);
+ 	}
++
++	let listeningPending = false;
++	const captureRequest = createVoiceCaptureRequest((pending) => { listeningPending = pending; });
++	onDestroy(() => captureRequest.cancel());
++	const toggleListening = async () => {
++		if (listeningPending) {
++			captureRequest.cancel();
++			return;
++		}
++		if ($showCallOverlay) {
++			showCallOverlay.set(false);
++			return;
++		}
++		if (selectedModels.length > 1) {
++			toast.error($i18n.t('Select only one model to call'));
++			return;
++		}
++		if (!callActive && !$config?.audio?.realtime?.enabled) {
++			try {
++				const ready = await captureRequest.start(() => navigator.mediaDevices.getUserMedia({ audio: true }));
++				if (!ready) return;
++			} catch {
++				toast.error($i18n.t('Permission denied when accessing media devices'));
++				return;
++			}
++		}
++		showCallOverlay.set(true);
++		showControls.set(true);
++	};
+ 
+ 	const scrollToBottom = () => {
+ 		const element = document.getElementById('messages-container');
+@@ -1898,6 +1926,17 @@
+ 						}}
+ 					/>
+ 
++					<VoiceModeSelector />
++					{#if callEnabled && !embedded && showCallButton}
++						<button
++							type="button"
++							class="mb-2 min-h-11 w-full rounded-xl border border-gray-200 px-3 text-sm dark:border-gray-700"
++							aria-pressed={$showCallOverlay}
++							on:click={toggleListening}
++						>
++							{listeningPending ? 'Cancel starting' : $showCallOverlay ? 'Stop listening' : 'Start listening'} · {$voiceMode === 'call' ? 'Phone call' : 'I speak → text'}
++						</button>
++					{/if}
+ 					<div class={recording ? '' : 'hidden'}>
+ 						<VoiceRecording
+ 							bind:recording
+@@ -2811,11 +2850,10 @@
+ 												</button>
+ 											</Tooltip>
+ 										</div>
+-									{:else}
+-										{#if !history?.currentId || history.messages[history.currentId]?.done == true}
++									{/if}
+ 											{#if $_user?.role === 'admin' || ($_user?.permissions?.chat?.stt ?? true)}
+ 												<!-- {$i18n.t('Record voice')} -->
+-												<Tooltip content={$i18n.t('Dictate')}>
++												<Tooltip content="Dictate once into the message box">
+ 													<button
+ 														id="voice-input-button"
+ 														class=" text-gray-600 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-200 transition rounded-full p-1.5 self-center mr-0.5"
+@@ -2846,87 +2884,14 @@
+ 																toast.error($i18n.t('Permission denied when accessing microphone'));
+ 															}
+ 														}}
+-														aria-label={$i18n.t('Voice Input')}
++														aria-label="Dictate once into the message box"
+ 													>
+ 														<Mic className="size-[1.125rem]" />
+ 													</button>
+ 												</Tooltip>
+ 											{/if}
+-										{/if}
+-
+-										{#if callEnabled && !embedded && prompt === '' && files.length === 0 && showCallButton}
+-											<div class=" flex items-center">
+-												<!-- {$i18n.t('Call')} -->
+-												<Tooltip
+-													content={callActive ? $i18n.t('Call in progress') : $i18n.t('Voice mode')}
+-												>
+-													<button
+-														class=" bg-black text-white hover:bg-gray-900 dark:bg-white dark:text-black dark:hover:bg-gray-100 transition rounded-full p-[0.3125rem] self-center"
+-														class:call-active={callActive}
+-														type="button"
+-														on:click={async () => {
+-															if (callActive) {
+-																showCallOverlay.set(true);
+-																showControls.set(true);
+-																return;
+-															}
+-															if (selectedModels.length > 1) {
+-																toast.error($i18n.t('Select only one model to call'));
+-
+-																return;
+-															}
+-
+-															if ($config?.audio?.realtime?.enabled) {
+-																showCallOverlay.set(true);
+-																showControls.set(true);
+-																return;
+-															}
+-
+-															// check if user has access to getUserMedia
+-															try {
+-																let stream = await navigator.mediaDevices.getUserMedia({
+-																	audio: true
+-																});
+-																// If the user grants the permission, proceed to show the call overlay
+-
+-																if (stream) {
+-																	const tracks = stream.getTracks();
+-																	tracks.forEach((track) => track.stop());
+-																}
+-
+-																stream = null;
+-
+-																if ($settings.audio?.tts?.engine === 'browser-kokoro') {
+-																	// If the user has not initialized the TTS worker, initialize it
+-																	if (!$TTSWorker) {
+-																		await TTSWorker.set(
+-																			new KokoroWorker({
+-																				dtype: $settings.audio?.tts?.engineConfig?.dtype ?? 'fp32'
+-																			})
+-																		);
+-
+-																		await $TTSWorker.init();
+-																	}
+-																}
+-
+-																showCallOverlay.set(true);
+-																showControls.set(true);
+-															} catch (err) {
+-																// If the user denies the permission or an error occurs, show an error message
+-																toast.error(
+-																	$i18n.t('Permission denied when accessing media devices')
+-																);
+-															}
+-														}}
+-														aria-label={callActive
+-															? $i18n.t('Return to call')
+-															: $i18n.t('Voice mode')}
+-													>
+-														<Voice className="size-5" strokeWidth="2.5" />
+-													</button>
+-												</Tooltip>
+-											</div>
+-										{:else}
++
++									{#if !(isActive && prompt === '' && files.length === 0)}
+ 											<div class=" flex items-center">
+ 												<!-- Preserve the former upload label for i18n extraction: $i18n.t('Waiting for upload...') -->
+ 												<Tooltip content={$i18n.t('Send message')}>
+@@ -2954,7 +2919,6 @@
+ 													</button>
+ 												</Tooltip>
+ 											</div>
+-										{/if}
+ 									{/if}
+ 								</div>
+ 							</div>
+@@ -2974,16 +2938,3 @@
+ 	</div>
+ {/if}
+ 
+-<style>
+-	.call-active {
+-		box-shadow:
+-			0 0 8px 2px rgb(0 0 0 / 0.25),
+-			0 0 20px 4px rgb(0 0 0 / 0.15);
+-	}
+-
+-	:global(.dark) .call-active {
+-		box-shadow:
+-			0 0 8px 2px rgb(255 255 255 / 0.4),
+-			0 0 20px 4px rgb(255 255 255 / 0.25);
+-	}
+-</style>
+diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/components/chat/MessageInput/CallOverlay.svelte
+--- a/src/lib/components/chat/MessageInput/CallOverlay.svelte
++++ b/src/lib/components/chat/MessageInput/CallOverlay.svelte
+@@ -1,5 +1,7 @@
+ <script lang="ts">
+ 	import { config, models, settings, showCallOverlay, TTSWorker } from '$lib/stores';
++	import { voiceMode, createVoicePlaybackGate, chooseSpeechVoice } from '$lib/stores/voiceMode';
++	import VoiceModeSelector from './VoiceModeSelector.svelte';
+ 	import { onMount, tick, getContext, onDestroy, createEventDispatcher } from 'svelte';
+ 
+ 	const dispatch = createEventDispatcher();
+@@ -44,6 +46,7 @@
+ 	let chatStreaming = false;
+ 	let rmsLevel = 0;
+ 	let hasStartedSpeaking = false;
++	let transcriptionQueue = Promise.resolve();
+ 	let mediaRecorder;
+ 	let audioStream = null;
+ 	let audioContext: AudioContext | undefined;
+@@ -263,7 +266,7 @@
+ 			return null;
+ 		});
+ 
+-		if (res) {
++		if (res && !destroyed && $showCallOverlay) {
+ 			console.log(res.text);
+ 
+ 			if (res.text !== '') {
+@@ -284,11 +287,13 @@
+ 			audioChunks = [];
+ 			mediaRecorder = false;
+ 
++			const sendRecording = confirmed;
++			confirmed = false;
+ 			if (_continue) {
+-				startRecording();
+-			}
+-
+-			if (confirmed) {
++				startRecording().catch((error) => toast.error(`${error}`));
++			}
++
++			if (sendRecording) {
+ 				loading = true;
+ 				emoji = null;
+ 
+@@ -304,9 +309,10 @@
+ 				}
+ 
+ 				const audioBlob = new Blob(_audioChunks, { type: 'audio/wav' });
+-				await transcribeHandler(audioBlob);
+-
+-				confirmed = false;
++				transcriptionQueue = transcriptionQueue
++					.then(() => !destroyed && $showCallOverlay ? transcribeHandler(audioBlob) : undefined)
++					.catch((error) => toast.error(`${error}`));
++				await transcriptionQueue;
+ 				loading = false;
+ 			}
+ 		} else {
+@@ -333,8 +339,10 @@
+ 				});
+ 			}
+ 
+-			if (audioStream) {
+-				// hardware track muting disabled to prevent backend translation errors with malformed WebM files
++			if (destroyed || !$showCallOverlay) {
++				audioStream?.getTracks().forEach((track) => track.stop());
++				audioStream = null;
++				return;
+ 			}
+ 
+ 			mediaRecorder = new MediaRecorder(audioStream);
+@@ -450,7 +458,7 @@
+ 
+ 					if (!hasStartedSpeaking) {
+ 						hasStartedSpeaking = true;
+-						stopAllAudio();
++						stopAllAudio($voiceMode === 'call');
+ 					}
+ 
+ 					lastSoundTime = Date.now();
+@@ -497,7 +505,8 @@
+ 	};
+ 
+ 	const speakSpeechSynthesisHandler = (content) => {
+-		if (!$showCallOverlay) return Promise.resolve();
++		if (!$showCallOverlay || !voicePlayback.allows(currentMessageId)) return Promise.resolve();
++		const eligible = voicePlayback.checkpoint(currentMessageId);
+ 		const signal = audioAbortController.signal;
+ 		return new Promise<void>((resolve) => {
+ 			let utterance: SpeechSynthesisUtterance | null = null;
+@@ -511,14 +520,16 @@
+ 				resolve();
+ 			};
+ 			const getVoicesLoop = setInterval(() => {
++				if (signal.aborted || !eligible() || destroyed || !$showCallOverlay) return finish();
+ 				const voices = speechSynthesis.getVoices();
+ 				if (!voices.length) return;
+ 				clearInterval(getVoicesLoop);
+ 				utterance = new SpeechSynthesisUtterance(content);
+ 				currentUtterance = utterance;
+ 				utterance.rate = $settings.audio?.tts?.playbackRate ?? 1;
+-				const voice = voices.find((v) => v.voiceURI === getVoiceId());
++				const { voice, lang } = chooseSpeechVoice(voices, getVoiceId(), content);
+ 				if (voice) utterance.voice = voice;
++				if (lang) utterance.lang = lang;
+ 				utterance.onstart = utterance.onresume = () => {
+ 					if (currentUtterance === utterance && !signal.aborted) avatarSpeaking = true;
+ 				};
+@@ -534,7 +545,7 @@
+ 	};
+ 
+ 	const playAudio = (audio: HTMLAudioElement) => {
+-		if ($showCallOverlay) {
++		if ($showCallOverlay && !destroyed && voicePlayback.allows(currentMessageId)) {
+ 			return new Promise((resolve) => {
+ 				const audioElement = callAudioElement;
+ 				if (!audioElement) {
+@@ -610,9 +621,25 @@
+ 	// Audio cache map where key is the content and value is the Audio object.
+ 	const audioCache = new Map();
+ 	const emojiCache = new Map();
++	const clearAudioCache = () => {
++		for (const audio of audioCache.values()) {
++			if (audio instanceof HTMLAudioElement && audio.src.startsWith('blob:')) URL.revokeObjectURL(audio.src);
++		}
++		audioCache.clear();
++		emojiCache.clear();
++	};
++	const voicePlayback = createVoicePlaybackGate(() => {
++		void stopAllAudio(false);
++		messages = {};
++		finishedMessages = {};
++		failedMessages = {};
++		clearAudioCache();
++	});
+ 
+ 	const fetchAudio = async (content) => {
+ 		const id = currentMessageId;
++		const eligible = voicePlayback.checkpoint(id);
++		if (!eligible() || destroyed || !$showCallOverlay) return;
+ 
+ 		if (!audioCache.has(content) && !failedMessages[id]) {
+ 			try {
+@@ -629,6 +656,7 @@
+ 					}
+ 				}
+ 
++				if (!eligible() || destroyed || !$showCallOverlay) return;
+ 				if ($settings.audio?.tts?.engine === 'browser-kokoro') {
+ 					const url = await $TTSWorker
+ 						.generate({
+@@ -640,8 +668,10 @@
+ 							toast.error(`${error}`);
+ 						});
+ 
+-					if (url) {
++					if (url && eligible() && !destroyed && $showCallOverlay) {
+ 						audioCache.set(content, new Audio(url));
++					} else if (url?.startsWith('blob:')) {
++						URL.revokeObjectURL(url);
+ 					}
+ 				} else if ($config.audio.tts.engine !== '') {
+ 					const res = await synthesizeOpenAISpeech(localStorage.token, getVoiceId(), content).catch(
+@@ -657,6 +687,7 @@
+ 
+ 					if (res) {
+ 						const blob = await res.blob();
++						if (!eligible() || destroyed || !$showCallOverlay) return;
+ 						const blobUrl = URL.createObjectURL(blob);
+ 						audioCache.set(content, new Audio(blobUrl));
+ 					}
+@@ -678,7 +709,7 @@
+ 	let messages = {};
+ 
+ 	const monitorAndPlayAudio = async (id, signal) => {
+-		while (!signal.aborted) {
++		while (!signal.aborted && !destroyed && $showCallOverlay && voicePlayback.allows(id)) {
+ 			if (messages[id] && messages[id].length > 0) {
+ 				// Retrieve the next content string from the queue
+ 				const content = messages[id].shift(); // Dequeues the content for playing
+@@ -739,12 +770,12 @@
+ 
+ 			void stopAllAudio(false);
+ 			currentMessageId = id;
++			voicePlayback.begin(id, $showCallOverlay && !destroyed);
+ 			interrupted = false;
+ 			audioAbortController = new AbortController();
+ 
+-			assistantSpeaking = true;
+-			// Start monitoring and playing audio for the message ID
+-			monitorAndPlayAudio(id, audioAbortController.signal);
++			assistantSpeaking = voicePlayback.allows(id);
++			if (assistantSpeaking) monitorAndPlayAudio(id, audioAbortController.signal);
+ 		}
+ 	};
+ 
+@@ -755,7 +786,7 @@
+ 		// "content" here is a sentence from the assistant,
+ 		// there will be many sentences for the same "id"
+ 
+-		if (currentMessageId === id) {
++		if (currentMessageId === id && voicePlayback.allows(id) && !destroyed && $showCallOverlay) {
+ 			console.log(`Received chat event for message ID ${id}: ${content}`);
+ 
+ 			try {
+@@ -777,8 +808,8 @@
+ 	const chatFinishHandler = async (e) => {
+ 		const { id, content } = e.detail;
+ 		// "content" here is the entire message from the assistant
++		if (id !== currentMessageId) return;
+ 		finishedMessages[id] = true;
+-
+ 		chatStreaming = false;
+ 	};
+ 
+@@ -855,7 +886,8 @@
+ 			}
+ 		}
+ 
+-		startRecording();
++		if (destroyed || !$showCallOverlay) return;
++		startRecording().catch((error) => toast.error(`${error}`));
+ 
+ 		eventTarget.addEventListener('chat:start', chatStartHandler);
+ 		eventTarget.addEventListener('chat', chatEventHandler);
+@@ -890,6 +922,9 @@
+ 			return;
+ 		}
+ 		destroyed = true;
++		showCallOverlay.set(false);
++		voicePlayback.close();
++		clearAudioCache();
+ 		resetAvatarPlayback();
+ 		playbackSource?.disconnect();
+ 		playbackAnalyser?.disconnect();
+@@ -917,6 +952,7 @@
+ 	<!-- A media element can only have one Web Audio source, even after its context closes. -->
+ 	<audio bind:this={callAudioElement} class="hidden"></audio>
+ 	<div class="max-w-lg w-full h-full max-h-[100dvh] flex flex-col justify-between p-3 md:p-6">
++		<VoiceModeSelector name="voice-mode-overlay" />
+ 		{#if camera}
+ 			<button
+ 				type="button"
+@@ -1301,11 +1337,12 @@
+ 				{/if}
+ 
+ 				<button
+-					aria-label={$i18n.t('End call')}
+-					class="p-3 rounded-full bg-gray-50 dark:bg-gray-900"
++					aria-label={`Stop listening · ${$voiceMode === 'call' ? 'Phone call' : 'I speak → text'}`}
++					class="min-h-11 rounded-full bg-gray-50 p-3 text-sm dark:bg-gray-900"
+ 					on:click={async () => {
+ 						if (bridge) bridge.end();
+ 						else {
++							await stopAllAudio();
+ 							await stopAudioStream();
+ 							await stopVideoStream();
+ 						}
+@@ -1315,11 +1352,12 @@
+ 					}}
+ 					type="button"
+ 				>
++					<span>Stop listening</span>
+ 					<svg
+ 						xmlns="http://www.w3.org/2000/svg"
+ 						viewBox="0 0 20 20"
+ 						fill="currentColor"
+-						class="size-5"
++						class="hidden"
+ 					>
+ 						<path
+ 							d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z"
+diff --git a/src/lib/components/chat/MessageInput/VoiceModeSelector.svelte b/src/lib/components/chat/MessageInput/VoiceModeSelector.svelte
+new file mode 100644
+--- /dev/null
++++ b/src/lib/components/chat/MessageInput/VoiceModeSelector.svelte
+@@ -0,0 +1,28 @@
++<script lang="ts">
++	import { voiceMode } from '$lib/stores/voiceMode';
++	export let name = 'voice-mode-composer';
++</script>
++
++<fieldset class="min-w-0 w-full pb-2">
++	<legend class="sr-only">Voice conversation mode</legend>
++	<div class="flex flex-wrap gap-1 rounded-2xl bg-gray-100 p-1 dark:bg-gray-850">
++		{#each [{ value: 'call', label: 'Phone call' }, { value: 'text', label: 'I speak → text' }] as option}
++			<label class="relative flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-3 text-sm has-[:checked]:bg-white has-[:checked]:text-black has-[:checked]:shadow-sm dark:has-[:checked]:bg-gray-700 dark:has-[:checked]:text-white">
++				<input
++					type="radio"
++					{name}
++					class="size-4 accent-current"
++					value={option.value}
++					checked={$voiceMode === option.value}
++					on:change={() => voiceMode.set(option.value as 'call' | 'text')}
++				/>
++				<span>{option.label}</span>
++			</label>
++		{/each}
++	</div>
++	<p class="px-2 pt-1 text-xs text-gray-600 dark:text-gray-400" aria-live="polite">
++		{$voiceMode === 'call'
++			? 'Continuous listening · spoken replies. Start listening when ready.'
++			: 'Continuous listening · text-only replies. Start listening when ready.'}
++	</p>
++</fieldset>

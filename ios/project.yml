@@ -8,6 +8,9 @@ options:
 packages:
   AnywhereCore:
     path: .
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm.git
+    revision: 5c83a9d214e7354697624c11deb4e488bdcfabad
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -22,6 +25,7 @@ targets:
       - App
     dependencies:
       - package: AnywhereCore
+      - package: SwiftTerm
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: research.nexora.anywhere

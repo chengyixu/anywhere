@@ -31,7 +31,7 @@ export class WeixinTransport extends ChannelLifecycle {
       signal: this.controller.signal, timeoutMs: this.pollTimeoutMs, metadata: true,
     });
     checkWeixinResult(response);
-    if (response.ret !== 0 || (response.msgs !== undefined && !Array.isArray(response.msgs)) || (response.get_updates_buf !== undefined && typeof response.get_updates_buf !== 'string')) throw new ChannelError('INVALID_RESPONSE', 'Invalid Weixin updates response');
+    if ((response.msgs !== undefined && !Array.isArray(response.msgs)) || (response.get_updates_buf !== undefined && typeof response.get_updates_buf !== 'string')) throw new ChannelError('INVALID_RESPONSE', 'Invalid Weixin updates response');
     const result = emptyPoll(); const seen = new Set<string>();
     for (const message of response.msgs ?? []) {
       if (message?.message_id && seen.has(message.message_id)) continue;
@@ -54,21 +54,30 @@ export class WeixinTransport extends ChannelLifecycle {
     if (!await this.deps.authorize(route)) { result.denied++; return; }
     await this.requireLease();
     if (message.item_list.some(item => !item || typeof item !== 'object')) { result.unsupported++; this.view.code = 'UNSUPPORTED_INPUT'; return; }
+    const date = new Date(message.create_time_ms ?? NaN);
+    if (!Number.isFinite(date.getTime())) { result.unsupported++; return; }
     let text = message.item_list.filter(item => item.type === 1 && typeof item.text_item?.text === 'string').map(item => item.text_item!.text!).join('\n');
+    const transcripts = message.item_list.filter(item => item.type === 3 && typeof item.voice_item?.text === 'string' && item.voice_item.text.trim()).map(item => `[WeChat provider voice transcript]\n${item.voice_item!.text}`);
+    text = [text, ...transcripts].filter(Boolean).join('\n');
+    let attachmentIds: string[] | undefined;
     const media = message.item_list.some(item => [2, 3, 4, 5].includes(item.type ?? 0));
     const other = message.item_list.some(item => ![1, 2, 3, 4, 5].includes(item.type ?? 0));
     if (media) {
       if (this.deps.media?.weixin) {
-        let extracted: string;
-        try { extracted = await this.deps.media.weixin(message, this.controller.signal); }
-        catch { throw new ChannelError('MEDIA_UNAVAILABLE', 'Weixin media extraction unavailable'); }
-        text = [text, extracted].filter(Boolean).join('\n');
-      } else { result.unsupported++; this.view.code = 'MEDIA_UNSUPPORTED'; }
+        try {
+          const extracted = await this.deps.media.weixin(message, this.controller.signal, { route, eventId: message.message_id, messageId: message.message_id });
+          text = [text, typeof extracted === 'string' ? extracted : extracted.text].filter(Boolean).join('\n');
+          if (typeof extracted !== 'string' && extracted.attachmentIds.length) attachmentIds = extracted.attachmentIds;
+        } catch { throw new ChannelError('MEDIA_UNAVAILABLE', 'Weixin media extraction unavailable'); }
+      } else {
+        result.unsupported++; this.view.code = 'MEDIA_UNSUPPORTED';
+        text = [text, '[WeChat original media omitted: encrypted media retrieval is unavailable; original file not retained.]'].filter(Boolean).join('\n');
+      }
     }
-    if (other) { result.unsupported++; this.view.code = 'UNSUPPORTED_INPUT'; }
+    if (other) { result.unsupported++; this.view.code = 'UNSUPPORTED_INPUT'; text = [text, '[Unsupported WeChat message content omitted.]'].filter(Boolean).join('\n'); }
+    if (!text.trim() && attachmentIds?.length) text = 'Please consider the attached file.';
     if (!text.trim()) { if (!media && !other) result.unsupported++; return; }
-    const date = new Date(message.create_time_ms ?? NaN);
-    if (!Number.isFinite(date.getTime())) { result.unsupported++; return; }
+    if (!await this.deps.authorize(route)) { result.denied++; return; }
     // Persist reply credentials before intake can make a reply eligible. If either
     // write fails the opaque cursor stays unchanged; replay is durably idempotent.
     if (message.context_token !== undefined) {
@@ -78,7 +87,7 @@ export class WeixinTransport extends ChannelLifecycle {
         catch { throw new ChannelError('SECRET_STORE_UNAVAILABLE', 'Weixin reply credential storage unavailable'); }
       }
     }
-    const input: SocialInput = { ...route, eventId: message.message_id, messageId: message.message_id, text, occurredAt: date.toISOString(), replyState: { accountId: this.weixinConfig.accountId } };
+    const input: SocialInput = { ...route, eventId: message.message_id, messageId: message.message_id, text, ...(attachmentIds ? { attachmentIds } : {}), occurredAt: date.toISOString(), replyState: { accountId: this.weixinConfig.accountId } };
     await this.admit(input, result);
   }
   send(request: SendRequest): Promise<SendOutcome> { return this.trackSend(() => this.sendText(request)); }
@@ -103,7 +112,7 @@ export class WeixinTransport extends ChannelLifecycle {
           body: { msg: { from_user_id: '', to_user_id: request.chatId, client_id: `${request.deliveryId}:${index}`, message_type: 2, message_state: 2, context_token: contextToken, item_list: [{ type: 1, text_item: { text: chunks[index] } }] } },
         });
         checkWeixinResult(response);
-        if (response.ret !== 0) throw new ChannelError('INVALID_RESPONSE', 'Invalid Weixin send response');
+        // Success responses may omit protobuf-default ret=0; explicit errors were checked above.
         // Real iLink often returns ret:0 without a message ID. Do not invent one.
         if (response.message_id) externalIds.push(response.message_id);
       } catch (error) {

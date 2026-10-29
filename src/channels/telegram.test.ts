@@ -36,6 +36,40 @@ test('Telegram denies unbound sender before media retrieval and admission', asyn
   } finally { await server.close(); }
 });
 
+test('Telegram preserves caption, attachment references and durable media identity', async () => {
+  const deps = dependencies(); const attachmentId = 'private-attachment'; let context: unknown;
+  deps.media = { telegram: async (_update, _api, _signal, value) => { context = value; return { text: 'Original file retained.', attachmentIds: [attachmentId] }; } };
+  const media = { ...update(8), message: { ...update(8).message, text: undefined, caption: 'Review this', photo: [{ file_id: 'photo', file_unique_id: 'unique', width: 20, height: 10 }] } };
+  const server = await localServer(req => req.path.endsWith('getMe') ? identity : { ok: true, result: [media] });
+  const transport = new TelegramTransport(config, deps, { apiRoot: server.root });
+  try {
+    await transport.start({ poll: false }); await transport.pollOnce();
+    assert.deepEqual(deps.inputs[0]?.attachmentIds, [attachmentId]);
+    assert.equal(deps.inputs[0]?.text, 'Review this\nOriginal file retained.');
+    assert.deepEqual(context, { route: { connectionId: 'tg', platform: 'telegram', senderId: '7', chatId: '7' }, eventId: '8', messageId: '108' });
+  } finally { await transport.stop(); await server.close(); }
+});
+
+test('Telegram unsupported media preserves caption with explicit omitted-media notice', async () => {
+  const deps = dependencies();
+  const media = { ...update(8), message: { ...update(8).message, text: undefined, caption: 'Review this', sticker: { file_id: 's', file_unique_id: 'u', type: 'regular', width: 10, height: 10, is_animated: false, is_video: false } } };
+  const server = await localServer(req => req.path.endsWith('getMe') ? identity : { ok: true, result: [media] });
+  const transport = new TelegramTransport(config, deps, { apiRoot: server.root });
+  try { await transport.start({ poll: false }); await transport.pollOnce(); assert.match(deps.inputs[0]?.text ?? '', /Review this\n.*[Mm]edia omitted/); }
+  finally { await transport.stop(); await server.close(); }
+});
+
+test('Telegram rechecks sender grant after media extraction before admission', async () => {
+  const deps = dependencies(); let approved = true;
+  deps.authorize = async () => approved;
+  deps.media = { telegram: async () => { approved = false; return 'private media'; } };
+  const media = { ...update(8), message: { ...update(8).message, text: undefined, photo: [{ file_id: 'photo', file_unique_id: 'u', width: 10, height: 10 }] } };
+  const server = await localServer(req => req.path.endsWith('getMe') ? identity : { ok: true, result: [media] });
+  const transport = new TelegramTransport(config, deps, { apiRoot: server.root });
+  try { await transport.start({ poll: false }); assert.equal((await transport.pollOnce()).denied, 1); assert.equal(deps.inputs.length, 0); }
+  finally { await transport.stop(); await server.close(); }
+});
+
 test('Telegram accepts a lower randomized update after a week of idle time', async () => {
   const deps = dependencies();
   deps.state.checkpoints.set('telegram:123', { cursor: '900', lastEventAt: Date.now() - 8 * 86400000 });

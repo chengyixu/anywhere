@@ -1,9 +1,29 @@
-import { expect, test, type Page } from '@playwright/test';
-import { AttachmentSchema, ResourceSchema, RunInputSchema, RunSchema, type Run } from '../../src/contracts/index.js';
+import { createServer, type Server } from 'node:http';
+import { expect, test, type Page, type Request as BrowserRequest, type Route } from '@playwright/test';
+import { AttachmentSchema, ResourceSchema, RunInputSchema, RunSchema, type Attachment, type Run } from '../../src/contracts/index.js';
 
 const stamp = '2026-10-14T12:00:00.000Z';
 const textFile = (name = 'notes.md') => ({ name, mimeType: 'text/markdown', buffer: Buffer.from('Project notes') });
-async function boundary(page: Page) {
+const fixtureServers = new Set<Server>();
+const fixtureErrors: unknown[] = [];
+test.afterEach(async () => {
+  await Promise.all([...fixtureServers].map(server => new Promise<void>((resolve, reject) => {
+    server.close(error => error ? reject(error) : resolve());
+    server.closeAllConnections();
+  })));
+  fixtureServers.clear();
+  expect(fixtureErrors.splice(0)).toEqual([]);
+});
+const storedAttachment = (id = 'a1', extras: Partial<Attachment> = {}) => AttachmentSchema.parse({
+  id, ownerId: 'owner', projectId: 'p1', threadId: 't1', name: 'notes.md', mimeType: 'text/markdown',
+  size: 13, sha256: 'a'.repeat(64), createdAt: stamp, text: 'Project notes', extraction: 'text', ...extras,
+});
+const storedRun = (attachmentIds = ['a1'], extras: Partial<Run> = {}) => RunSchema.parse({
+  id: 'history', ownerId: 'owner', projectId: 'p1', threadId: 't1', requestId: 'stored-request',
+  input: 'Previously shared evidence', output: 'Stored answer', mode: 'discuss', state: 'completed',
+  createdAt: stamp, updatedAt: stamp, attachmentIds, ...extras,
+});
+async function boundary(page: Page, initial: { runs?: Run[]; attachments?: Attachment[]; realHttp?: boolean } = {}) {
   const resources = [
     ['p1', 'project', 'Research', undefined],
     ['t1', 'thread', 'Plan', 'p1'],
@@ -12,13 +32,26 @@ async function boundary(page: Page) {
     ['t3', 'thread', 'Other plan', 'p2'],
   ].map(([id, kind, name, parentId]) => ResourceSchema.parse({ id, kind, name, parentId,
     ownerId: 'owner', revision: 1, createdAt: stamp, updatedAt: stamp }));
-  const runs: Run[] = [];
+  const runs: Run[] = [...initial.runs ?? []];
+  const attachments = new Map((initial.attachments ?? []).map(attachment => [attachment.id, attachment]));
   const uploads: { projectId: string; threadId: string; name: string; bytes: string }[] = [];
+  const requests: { path: string; query: string; authorization: string | undefined }[] = [];
   let submissions = 0;
-  await page.route('**/api/**', async route => {
+  type FixtureRequest = Pick<BrowserRequest, 'url' | 'method' | 'headers' | 'postDataBuffer' | 'postDataJSON'>;
+  const handle = async (route: { request(): FixtureRequest; fulfill(options: Parameters<Route['fulfill']>[0]): Promise<void> }) => {
     const request = route.request();
     const url = new URL(request.url());
+    requests.push({ path: url.pathname, query: url.search, authorization: request.headers().authorization });
+    expect(url.href).not.toContain('session-secret');
     if (url.pathname !== '/api/health') expect(request.headers().authorization).toBe('Bearer session-secret');
+    const attachmentPath = /^\/api\/attachments\/([^/]+)(\/file)?$/.exec(url.pathname);
+    if (attachmentPath) {
+      const attachment = attachments.get(decodeURIComponent(attachmentPath[1]!));
+      if (!attachment) return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: 'Stored file unavailable' } } });
+      return attachmentPath[2]
+        ? route.fulfill({ contentType: 'application/octet-stream', headers: { 'content-disposition': `attachment; filename="${attachment.name}"` }, body: Buffer.from(attachment.text ?? 'Stored original bytes') })
+        : route.fulfill({ json: attachment });
+    }
     switch (url.pathname) {
       case '/api/me': return route.fulfill({ json: { ownerId: 'owner', subjectId: 'browser', admin: true, projectIds: ['p1', 'p2'] } });
       case '/api/resources': return route.fulfill({ json: resources });
@@ -30,9 +63,11 @@ async function boundary(page: Page) {
         const file = form.get('file') as File;
         const scope = { projectId: String(form.get('projectId')), threadId: String(form.get('threadId')) };
         uploads.push({ ...scope, name: file.name, bytes: await file.text() });
-        return route.fulfill({ status: 201, json: AttachmentSchema.parse({ ...scope, id: `a${uploads.length}`, ownerId: 'owner',
+        const attachment = AttachmentSchema.parse({ ...scope, id: `a${uploads.length}`, ownerId: 'owner',
           name: file.name, mimeType: file.type, size: file.size, sha256: 'a'.repeat(64), createdAt: stamp,
-          ...(file.type.startsWith('text/') ? { text: 'Project notes', extraction: 'text' } : { extraction: 'unsupported' }) }) });
+          ...(file.type.startsWith('text/') ? { text: 'Project notes', extraction: 'text' } : { extraction: 'unsupported' }) });
+        attachments.set(attachment.id, attachment);
+        return route.fulfill({ status: 201, json: attachment });
       }
       case '/api/runs': {
         if (request.method() === 'GET') return route.fulfill({ json: runs.filter(run => run.threadId === url.searchParams.get('threadId')) });
@@ -44,14 +79,185 @@ async function boundary(page: Page) {
       }
       default: return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: 'Controlled route unavailable' } } });
     }
-  });
+  };
+  let origin = '';
+  if (initial.realHttp) {
+    const server = createServer(async (incoming, response) => {
+      const browserOrigin = 'http://127.0.0.1:4178';
+      const cors = { 'access-control-allow-origin': browserOrigin,
+        'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+      if (incoming.method === 'OPTIONS') { response.writeHead(204, cors); response.end(); return; }
+      const chunks: Buffer[] = [];
+      for await (const chunk of incoming) chunks.push(Buffer.from(chunk));
+      const bytes = Buffer.concat(chunks);
+      try {
+        await handle({ request: () => ({ url: () => `${origin}${incoming.url}`, method: () => incoming.method!,
+          headers: () => Object.fromEntries(Object.entries(incoming.headers).map(([name, value]) => [name, Array.isArray(value) ? value.join(', ') : value ?? ''])),
+          postDataBuffer: () => bytes, postDataJSON: () => JSON.parse(bytes.toString()) }),
+        fulfill: async (options = {}) => {
+          response.writeHead(options.status ?? 200, { ...cors, ...options.headers,
+            'content-type': options.json === undefined ? options.contentType ?? 'application/octet-stream' : 'application/json' });
+          response.end(options.json === undefined ? options.body : JSON.stringify(options.json));
+        } });
+      } catch (cause) {
+        fixtureErrors.push(cause);
+        response.writeHead(500, cors);
+        response.end();
+      }
+    });
+    fixtureServers.add(server);
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Fixture server did not bind a local port');
+    origin = `http://127.0.0.1:${address.port}`;
+  } else await page.route('**/api/**', handle);
   await page.goto('/');
+  if (origin) await page.getByLabel('Core origin', { exact: true }).fill(origin);
   await page.getByLabel('Anywhere bearer token').fill('session-secret');
   await page.getByRole('button', { name: 'Connect to core', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEnabled();
-  return { runs, uploads, get submissions() { return submissions; } };
+  return { runs, uploads, attachments, requests, get submissions() { return submissions; } };
 }
 const selected = (page: Page) => page.getByRole('list', { name: 'Selected attachments' });
+const history = (page: Page) => page.getByRole('list', { name: 'Run attachments' });
+
+test('stored run files load through authenticated HTTP and download with a revoked blob URL', async ({ page }) => {
+  await page.addInitScript(() => {
+    const created: string[] = [];
+    const revoked: string[] = [];
+    const clicked: string[] = [];
+    Object.assign(window, { attachmentBlobUrls: { created, revoked, clicked } });
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () { clicked.push(this.href); click.call(this); };
+    const create = URL.createObjectURL.bind(URL);
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = blob => { const url = create(blob); created.push(url); return url; };
+    URL.revokeObjectURL = url => { revoked.push(url); revoke(url); };
+  });
+  const api = await boundary(page, { realHttp: true, runs: [storedRun()], attachments: [storedAttachment()] });
+  await expect(history(page).getByText('notes.md', { exact: true })).toBeVisible();
+  await expect(history(page).getByText('Text extracted', { exact: true })).toBeVisible();
+  await expect(selected(page)).toHaveCount(0);
+  const downloadEvent = page.waitForEvent('download');
+  await history(page).getByRole('button', { name: 'Download notes.md', exact: true }).click();
+  const download = await downloadEvent;
+  expect(download.suggestedFilename()).toBe('notes.md');
+  const stream = await download.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+  expect(Buffer.concat(chunks).toString()).toBe('Project notes');
+  const fileRequests = api.requests.filter(request => request.path.startsWith('/api/attachments/'));
+  expect(fileRequests.map(request => request.path)).toEqual(['/api/attachments/a1', '/api/attachments/a1/file']);
+  for (const request of fileRequests) {
+    expect(request.authorization).toBe('Bearer session-secret');
+    expect(request.query).toBe('');
+  }
+  expect(await page.locator('a').evaluateAll(links => links.every(link => !link.getAttribute('href')?.includes('session-secret')))).toBe(true);
+  await expect.poll(() => page.evaluate(() => {
+    const urls = (window as unknown as { attachmentBlobUrls: { created: string[]; revoked: string[]; clicked: string[] } }).attachmentBlobUrls;
+    return urls.created.length === 1 && urls.created.every(url => url.startsWith('blob:') && urls.revoked.includes(url)) &&
+      urls.clicked.length === 1 && urls.clicked[0] === urls.created[0];
+  })).toBe(true);
+  await page.getByRole('button', { name: 'Context', exact: true }).click();
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await expect(history(page).getByText('notes.md', { exact: true })).toBeVisible();
+  expect(api.requests.filter(request => request.path === '/api/attachments/a1')).toHaveLength(1);
+  await page.setViewportSize({ width: 320, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('historical file failures stay scoped and retry only when requested', async ({ page }) => {
+  const api = await boundary(page, { runs: [storedRun(['missing', 'wrong-scope', 'a1'])], attachments: [
+    storedAttachment(), storedAttachment('wrong-scope', { threadId: 't2', name: 'private-other-thread.md' }),
+  ] });
+  await expect(history(page).getByText('Stored file unavailable', { exact: false })).toBeVisible();
+  await expect(history(page).getByText('notes.md', { exact: true })).toBeVisible();
+  await expect(history(page).getByText('private-other-thread.md', { exact: true })).toHaveCount(0);
+  await expect(history(page).getByRole('button', { name: /^Download / })).toHaveCount(1);
+  api.attachments.set('missing', storedAttachment('missing', { name: 'restored.md' }));
+  await history(page).getByRole('button', { name: 'Retry file missing', exact: true }).click();
+  await expect(history(page).getByText('restored.md', { exact: true })).toBeVisible();
+  expect(api.requests.filter(request => request.path === '/api/attachments/missing')).toHaveLength(2);
+  await page.getByLabel('Thread', { exact: true }).selectOption('t2');
+  await expect(history(page)).toHaveCount(0);
+  await page.getByLabel('Thread', { exact: true }).selectOption('t1');
+  await expect(history(page).getByText('restored.md', { exact: true })).toBeVisible();
+  expect(api.requests.filter(request => request.path === '/api/attachments/missing')).toHaveLength(2);
+});
+
+test('history bounds automatic metadata to forty files and loads older references on request', async ({ page }) => {
+  const files = Array.from({ length: 48 }, (_, index) => storedAttachment(`file-${index}`, { name: `evidence-${index}.md` }));
+  const runs = Array.from({ length: 6 }, (_, index) => storedRun(files.slice(index * 8, index * 8 + 8).map(file => file.id), {
+    id: `history-${index}`, requestId: `request-${index}`,
+  }));
+  const api = await boundary(page, { runs, attachments: files });
+  await expect(history(page).getByRole('button', { name: /^Download / })).toHaveCount(40);
+  expect(api.requests.filter(request => request.path.startsWith('/api/attachments/'))).toHaveLength(40);
+  await history(page).getByRole('button', { name: 'Load file file-0', exact: true }).click();
+  await expect(history(page).getByText('evidence-0.md', { exact: true })).toBeVisible();
+  await expect(history(page).getByRole('button', { name: /^Download / })).toHaveCount(40);
+  expect(api.requests.filter(request => request.path.startsWith('/api/attachments/'))).toHaveLength(41);
+});
+
+test('download failures remain inline without navigation or retries and recover on another click', async ({ page }) => {
+  const api = await boundary(page, { runs: [storedRun()], attachments: [storedAttachment()] });
+  const button = history(page).getByRole('button', { name: 'Download notes.md', exact: true });
+  await expect(button).toBeEnabled();
+  let attempts = 0;
+  await page.route('**/api/attachments/a1/file', route => {
+    attempts++;
+    return route.fulfill({ status: 403, json: { error: { code: 'SCOPE_DENIED', message: 'File access was denied' } } });
+  });
+  const startingUrl = page.url();
+  await button.click();
+  await expect(history(page).getByRole('alert')).toContainText('File access was denied (SCOPE_DENIED)');
+  await expect(button).toBeEnabled();
+  expect(page.url()).toBe(startingUrl);
+  expect(attempts).toBe(1);
+  await page.unroute('**/api/attachments/a1/file');
+  const downloaded = page.waitForEvent('download');
+  await button.click();
+  await downloaded;
+  await expect(history(page).getByRole('alert')).toHaveCount(0);
+  expect(api.requests.filter(request => request.path === '/api/attachments/a1/file')).toHaveLength(1);
+});
+
+test('leaving a thread cancels an in-flight download and leaves its next download available', async ({ page }) => {
+  await boundary(page, { runs: [storedRun()], attachments: [storedAttachment()] });
+  let release!: () => void;
+  const finished = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/attachments/a1/file', async route => { await finished; await route.fallback(); });
+  const button = history(page).getByRole('button', { name: 'Download notes.md', exact: true });
+  await button.click();
+  await expect(button).toBeDisabled();
+  await page.getByLabel('Thread', { exact: true }).selectOption('t2');
+  await expect(history(page)).toHaveCount(0);
+  release();
+  await page.getByLabel('Thread', { exact: true }).selectOption('t1');
+  await expect(button).toBeEnabled();
+});
+
+test('canonical extraction methods, truncation and notices render without requiring the optional field', async ({ page }) => {
+  const files = [
+    storedAttachment('utf8', { extractionInfo: { method: 'utf8', truncated: false } }),
+    storedAttachment('pdf', { name: 'report.pdf', mimeType: 'application/pdf', extractionInfo: { method: 'pdf', truncated: true, notice: 'Only the first pages were extracted.' } }),
+    storedAttachment('ocr', { name: 'scan.png', mimeType: 'image/png', extractionInfo: { method: 'ocr', truncated: false, notice: 'Check recognized text against the original.' } }),
+    storedAttachment('speech', { name: 'memo.wav', mimeType: 'audio/wav', extractionInfo: { method: 'speech', truncated: false } }),
+    storedAttachment('legacy', { name: 'original.pdf', mimeType: 'application/pdf', extraction: 'unsupported', text: undefined }),
+  ];
+  const api = await boundary(page, { runs: [storedRun(files.map(file => file.id))], attachments: files });
+  for (const method of ['UTF-8', 'PDF', 'OCR', 'Speech'])
+    await expect(history(page).getByText(`${method} extraction`, { exact: method !== 'PDF' })).toBeVisible();
+  await expect(history(page).getByText('PDF extraction · Extracted text truncated', { exact: true })).toBeVisible();
+  await expect(history(page).getByText('Only the first pages were extracted.', { exact: true })).toBeVisible();
+  await expect(history(page).getByText('Check recognized text against the original.', { exact: true })).toBeVisible();
+  await expect(history(page).getByText('Stored original; content extraction unavailable', { exact: true })).toBeVisible();
+  await page.route('**/api/attachments', route => route.fulfill({ status: 201, json: files[1] }));
+  await page.getByLabel('Attach files', { exact: true }).setInputFiles({ name: 'report.pdf', mimeType: 'application/pdf', buffer: Buffer.from('Controlled PDF upload') });
+  await expect(selected(page).getByText('PDF extraction · Extracted text truncated', { exact: true })).toBeVisible();
+  await expect(selected(page).getByText('Only the first pages were extracted.', { exact: true })).toBeVisible();
+  expect(api.submissions).toBe(0);
+});
 
 test('uploads scoped multipart evidence, displays honest extraction status, removes files and clears only accepted input', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
