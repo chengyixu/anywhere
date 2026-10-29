@@ -16,11 +16,11 @@ const base64 = z.string().max(4 * Math.ceil(TERMINAL_LIMITS.maxFrameBytes / 3))
 /** Decoded size of a schema-validated base64 frame; portable to browser clients. */
 export function terminalFrameBytes(value: string): number { return value.length / 4 * 3 - (value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0); }
 export const TerminalOpenInputSchema = z.object({
-  requestId: IdSchema, projectId: IdSchema, threadId: IdSchema, targetId: IdSchema,
+  requestId: IdSchema, threadId: IdSchema, targetId: IdSchema,
   mode: z.enum(['observe', 'control']), cols: cols.default(100), rows: rows.default(30),
 }).strict();
 export const TerminalSessionSchema = z.object({
-  id: IdSchema, projectId: IdSchema, threadId: IdSchema, targetId: IdSchema, sourceId: IdSchema,
+  id: IdSchema, threadId: IdSchema, targetId: IdSchema, sourceId: IdSchema,
   mode: z.enum(['observe', 'control']), state: z.enum(['opening', 'active', 'closed', 'unknown']),
   cols, rows, cursor: sequence, error: z.string().max(256).optional(),
 });

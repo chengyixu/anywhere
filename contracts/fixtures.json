@@ -1,8 +1,8 @@
 {
   "Resource": {
-    "id": "project-1",
+    "id": "device-1",
     "ownerId": "owner-1",
-    "kind": "project",
+    "kind": "device",
     "name": "Contract fixture",
     "enabled": true,
     "config": {},
@@ -14,16 +14,12 @@
   "Principal": {
     "ownerId": "owner-1",
     "subjectId": "device-1",
-    "admin": false,
-    "projectIds": [
-      "project-1"
-    ]
+    "admin": false
   },
   "SessionBinding": {
     "id": "binding-1",
     "ownerId": "owner-1",
     "sourceId": "source-1",
-    "projectId": "project-1",
     "threadId": "thread-1",
     "agent": "pi",
     "nativeSessionId": "native-1",
@@ -33,7 +29,6 @@
   "ContextItem": {
     "id": "context-1",
     "ownerId": "owner-1",
-    "projectId": "project-1",
     "threadId": "thread-1",
     "sourceId": "source-1",
     "nativeSessionId": "native-1",
@@ -53,7 +48,6 @@
       {
         "id": "context-1",
         "ownerId": "owner-1",
-        "projectId": "project-1",
         "threadId": "thread-1",
         "sourceId": "source-1",
         "nativeSessionId": "native-1",
@@ -78,7 +72,6 @@
         "item": {
           "id": "context-1",
           "ownerId": "owner-1",
-          "projectId": "project-1",
           "threadId": "thread-1",
           "sourceId": "source-1",
           "nativeSessionId": "native-1",
@@ -105,7 +98,6 @@
   "Run": {
     "id": "run-1",
     "ownerId": "owner-1",
-    "projectId": "project-1",
     "threadId": "thread-1",
     "requestId": "request-1",
     "input": "Recall the phone idea",

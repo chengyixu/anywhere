@@ -31,7 +31,7 @@ export type SocialMediaResult = string | { text?: string; attachmentIds: string[
 export interface ChannelDependencies {
   state: ChannelStateStore;
   secrets: ChannelSecretStore;
-  /** Binding/project/source grants before retrieving media or accepting input.
+  /** Binding/source grants before retrieving media or accepting input.
    * Admission must repeat this check in the durable transaction. */
   authorize(route: SocialRoute): Promise<boolean>;
   admit(input: SocialInput): Promise<SocialAdmission>;

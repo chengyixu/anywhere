@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import {
-  NativeHistoryAdoptInputSchema, HistoryInventorySchema, HistoryAdoptInputSchema, HistoryAdoptResultSchema,
+  HistoryInventorySchema,
   CursorAckSchema, CursorResultSchema, ArchiveSyncResultSchema, ContextItemSchema, ContextPageSchema,
   ErrorSchema, HealthSchema, IdSchema, OkSchema, PrincipalSchema, ResourceInputSchema,
   ResourceKindSchema, ResourcePatchSchema, ResourceSchema, RunInputSchema, RunSchema,
   RuntimeResultSchema, RuntimeTaskSchema, SearchQuerySchema, SearchResultSchema,
-  SessionBindingInputSchema, SessionBindingSchema, SocialBindingInputSchema,
+  SessionBindingSchema, SocialBindingInputSchema,
   TokenInputSchema, TokenResponseSchema, TerminalOpenInputSchema,TerminalSessionSchema,TerminalPageSchema,TerminalInputSchema,TerminalTaskSchema,TerminalExchangeSchema,TerminalExchangeResultSchema,
 } from '../contracts/index.js';
 
@@ -67,17 +67,14 @@ export class AnywhereClient {
   }
   async removeResource(id: string) { return this.#request('DELETE', `/api/resources/${encodeURIComponent(IdSchema.parse(id))}`, OkSchema); }
   async historyInventory() { return this.#request('GET', '/api/history', HistoryInventorySchema); }
-  async adoptHistory(input: z.input<typeof HistoryAdoptInputSchema>) { return this.#request('POST', '/api/history/adopt', HistoryAdoptResultSchema, HistoryAdoptInputSchema.parse(input)); }
-  async adoptNativeHistory(sourceId: string, input: z.input<typeof NativeHistoryAdoptInputSchema>) { return this.#request('POST', `/api/sources/${encodeURIComponent(IdSchema.parse(sourceId))}/history/adopt`, HistoryAdoptResultSchema, NativeHistoryAdoptInputSchema.parse(input)); }
   async listBindings() { return this.#request('GET', '/api/bindings', SessionBindingSchema.array()); }
-  async bindSession(input: z.input<typeof SessionBindingInputSchema>) { return this.#request('POST', '/api/bindings', SessionBindingSchema, SessionBindingInputSchema.parse(input)); }
   async search(input: z.input<typeof SearchQuerySchema>) { return this.#request('POST', '/api/context/search', SearchResultSchema, SearchQuerySchema.parse(input)); }
   async fetchContext(id: string, neighbors = 2) {
     const params = new URLSearchParams({ neighbors: String(z.number().int().min(0).max(20).parse(neighbors)) });
     return this.#request('GET', `/api/context/${encodeURIComponent(IdSchema.parse(id))}?${params}`, ContextItemSchema.array());
   }
-  async catchup(projectId: string, consumer: string, limit = 30) {
-    const params = new URLSearchParams({ projectId: IdSchema.parse(projectId), consumer: IdSchema.parse(consumer), limit: String(z.number().int().min(1).max(100).parse(limit)) });
+  async catchup(consumer: string, limit = 30) {
+    const params = new URLSearchParams({ consumer: IdSchema.parse(consumer), limit: String(z.number().int().min(1).max(100).parse(limit)) });
     return this.#request('GET', `/api/context/catchup?${params}`, ContextPageSchema);
   }
   async ack(input: z.input<typeof CursorAckSchema>) { return this.#request('POST', '/api/context/ack', CursorResultSchema, CursorAckSchema.parse(input)); }

@@ -14,9 +14,6 @@ export function canonical(value: unknown): string {
 }
 export const fingerprint = (value: unknown) => createHash('sha256').update(canonical(value)).digest('hex');
 export function requireAdmin(principal: Principal): void { if (!principal.admin) fail('FORBIDDEN', 'Administrator grant required', 403); }
-export function requireProject(principal: Principal, projectId: string): void {
-  if (!principal.admin && !principal.projectIds.includes(projectId)) fail('FORBIDDEN', 'Project grant required', 403);
-}
 export function requireVector(vector: number[]): void {
   if (!vector.length || vector.length > 16000 || vector.some(n => !Number.isFinite(n)) || !vector.some(n => n !== 0)) fail('INVALID_VECTOR', 'A finite, nonzero embedding vector is required');
 }
@@ -52,11 +49,13 @@ export class BaseStore {
     const seen=new Set<string>();let current:string|undefined=resourceId;
     while(current){if(seen.has(current))return fail('INVALID_PARENT','Resource parent cycle');seen.add(current);const resource=await this.resource(client,p,current);if(!resource.enabled)return fail('RESOURCE_DISABLED','Resource or parent is disabled',403);current=resource.parentId;}
   }
-  protected async projectThread(client: PoolClient, principal: Principal, projectId: string, threadId: string): Promise<void> {
-    requireProject(principal, projectId);
-    const project = await this.resource(client, principal, projectId);
+  /** Administrators use any enabled thread; a conversation route principal only the thread its route is bound to. */
+  protected async threadAccess(client: PoolClient, principal: Principal, threadId: string): Promise<void> {
     const thread = await this.resource(client, principal, threadId);
-    if (project.kind !== 'project' || thread.kind !== 'thread' || thread.parentId !== projectId) fail('INVALID_THREAD', 'Thread must belong to the selected project');
-    if (!project.enabled || !thread.enabled) fail('RESOURCE_DISABLED', 'Project or thread is disabled', 403);
+    if (thread.kind !== 'thread') fail('INVALID_THREAD', 'A thread is required');
+    if (!thread.enabled) fail('RESOURCE_DISABLED', 'Thread is disabled', 403);
+    if (principal.admin) return;
+    const own = await client.query('SELECT 1 FROM social_routes WHERE id=$1 AND owner_id=$2 AND thread_id=$3', [principal.subjectId, principal.ownerId, threadId]);
+    if (!own.rowCount) fail('FORBIDDEN', 'Thread grant required', 403);
   }
 }

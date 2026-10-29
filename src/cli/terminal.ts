@@ -41,7 +41,6 @@ export async function runTerminalConnector(client: TerminalClient, input: Connec
       const signal = options.signal ? AbortSignal.any([options.signal, disconnected.signal]) : disconnected.signal;
       try {
         if (task.session.sourceId !== config.sourceId) throw new AnywhereApiError('forbidden', 'Terminal task source identity does not match this connector', 403);
-        if (!principal.projectIds.includes(task.session.projectId)) throw new AnywhereApiError('forbidden', 'Terminal task project grant is unavailable', 403);
         if (!config.targets.some(target => target.id === task.nativeTargetId)) throw new AnywhereApiError('forbidden', 'Terminal target is not registered to this source', 403);
         if (options.signal?.aborted) throw new Error('Terminal stopped before native execution; input outcome unknown');
         native = await runtime.open(task, options.signal);

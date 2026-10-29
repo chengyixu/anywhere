@@ -10,7 +10,6 @@ const safeRunErrors=new Set([
  'Pi discussion execution failed',
  'Operation failed at an external or storage boundary',
  'All requested retrieval backends are unavailable',
- 'Memory project grant was revoked',
  'Referenced attachment is unavailable',
  'Attachment belongs to another conversation',
  'Run cancelled',

@@ -39,8 +39,8 @@ export class TerminalBroker {
     if (!live || !sameIdentity(live, caller.principal)) return fail('UNAUTHORIZED', 'Terminal credential is no longer authorized', 401);
     return live;
   }
-  private project(p: Principal, projectId: string, connector = false): void {
-    if ((!p.admin || connector) && !p.projectIds.includes(projectId)) fail('FORBIDDEN', 'Terminal project grant required', 403);
+  private admin(p: Principal): void {
+    if (!p.admin) fail('FORBIDDEN', 'Terminal administrator grant required', 403);
   }
   private async ancestry(p: Principal, id: string): Promise<Resource> {
     const seen = new Set<string>(); let current: string | undefined = id; let first: Resource | undefined;
@@ -53,24 +53,16 @@ export class TerminalBroker {
     }
     return first!;
   }
-  private async resources(p: Principal, input: Pick<TerminalSession, 'projectId' | 'threadId' | 'targetId' | 'mode'>): Promise<{ sourceId: string; nativeTargetId: string }> {
-    this.project(p, input.projectId);
-    const project = await this.ancestry(p, input.projectId), thread = await this.ancestry(p, input.threadId);
-    if (project.kind !== 'project' || thread.kind !== 'thread' || thread.parentId !== project.id) fail('FORBIDDEN', 'Terminal thread must belong to this project', 403);
+  private async resources(p: Principal, input: Pick<TerminalSession, 'threadId' | 'targetId' | 'mode'>): Promise<{ sourceId: string; nativeTargetId: string }> {
+    const thread = await this.ancestry(p, input.threadId);
+    if (thread.kind !== 'thread') fail('FORBIDDEN', 'Terminal thread required', 403);
     const target = await this.ancestry(p, input.targetId);
     if (target.kind !== 'source' && target.kind !== 'workspace') fail('FORBIDDEN', 'Terminal target must be a source or workspace', 403);
-    if (target.kind === 'workspace' ? target.parentId !== project.id : target.config.projectId !== project.id) fail('FORBIDDEN', 'Terminal target must be bound to this project', 403);
     const sourceId = target.kind === 'workspace' ? target.config.sourceId : target.id;
     const nativeTargetId = target.config.nativeTargetId;
     if (typeof sourceId !== 'string' || typeof nativeTargetId !== 'string' || !nativeTargetId.length || nativeTargetId.length > 256) return fail('FORBIDDEN', 'Terminal target requires an explicit source and native target', 403);
     const source = await this.ancestry(p, sourceId);
     if (source.kind !== 'source' || !source.capabilities.includes(`terminal.${input.mode}`)) fail('TERMINAL_CAPABILITY_UNAVAILABLE', 'Terminal capability is unavailable');
-    // Explicit source/project bindings may narrow scope but may never contradict it.
-    if (typeof source.config.projectId === 'string' && source.config.projectId !== project.id) fail('FORBIDDEN', 'Terminal source is bound to another project', 403);
-    if (source.parentId) {
-      const parent = await this.store.getResource({...p,admin:true}, source.parentId);
-      if (parent.kind === 'project' && parent.id !== project.id) fail('FORBIDDEN', 'Terminal source belongs to another project', 403);
-    }
     return { sourceId, nativeTargetId };
   }
   private end(entry: Entry, state: 'closed' | 'unknown', error?: string): void {
@@ -81,7 +73,7 @@ export class TerminalBroker {
     if (state === 'unknown') { entry.frames = []; entry.frameBytes = 0; }
   }
   private async boundResources(p: Principal, entry: Entry, connector = false): Promise<void> {
-    this.project(p, entry.session.projectId, connector);
+    if (!connector) this.admin(p);
     const binding = await this.resources(p, entry.session);
     if (binding.sourceId !== entry.session.sourceId || binding.nativeTargetId !== entry.nativeTargetId) fail('FORBIDDEN', 'Terminal target binding has changed', 403);
   }
@@ -119,6 +111,7 @@ export class TerminalBroker {
   open(caller: TerminalCaller, value: TerminalOpenInput): Promise<TerminalSession> {
     return this.serial(async () => {
       const input = TerminalOpenInputSchema.parse(value), p = await this.authenticate(caller);
+      this.admin(p);
       const binding = await this.resources(p, input);
       this.running(); this.sweep();
       for (const entry of this.sessions.values()) {
@@ -130,7 +123,7 @@ export class TerminalBroker {
       if(this.sessions.size>=TERMINAL_LIMITS.maxSessions){const old=[...this.sessions].find(([,e])=>done(e));if(old)this.sessions.delete(old[0]);}
       if (this.sessions.size >= TERMINAL_LIMITS.maxSessions) fail('TERMINAL_SESSION_LIMIT', 'Terminal session capacity is exhausted', 429);
       if (input.mode === 'control' && [...this.sessions.values()].some(e => !done(e) && e.session.mode === 'control' && e.creator.principal.ownerId === p.ownerId && e.session.sourceId === binding.sourceId && e.nativeTargetId === binding.nativeTargetId)) fail('TERMINAL_CONTROL_BUSY', 'This native target already has a controller');
-      const session: TerminalSession = { id: randomUUID(), projectId: input.projectId, threadId: input.threadId, targetId: input.targetId, sourceId: binding.sourceId, mode: input.mode, state: 'opening', cols: input.cols, rows: input.rows, cursor: 0 };
+      const session: TerminalSession = { id: randomUUID(), threadId: input.threadId, targetId: input.targetId, sourceId: binding.sourceId, mode: input.mode, state: 'opening', cols: input.cols, rows: input.rows, cursor: 0 };
       const time = this.now();
       this.sessions.set(session.id, { session, request: input, creator: { tokenHash: caller.tokenHash, principal: copy(p) }, nativeTargetId: binding.nativeTargetId, created: time, viewerAt: time, connectorAt: time, frames: [], frameBytes: 0, viewed: 0, commands: [], commandBytes: 0, nextCommand: 1, delivered: 0, commandIds: new Map() });
       return copy(session);
@@ -184,7 +177,7 @@ export class TerminalBroker {
       const source = await this.ancestry(p, sourceId);
       if (source.kind !== 'source' || source.ownerId !== p.ownerId || !source.enabled || source.config.removed === true) fail('FORBIDDEN', 'Enabled terminal source required', 403);
       for (const entry of this.sessions.values()) {
-        if (entry.creator.principal.ownerId !== p.ownerId || entry.session.sourceId !== sourceId || entry.lease || done(entry) || !p.projectIds.includes(entry.session.projectId)) continue;
+        if (entry.creator.principal.ownerId !== p.ownerId || entry.session.sourceId !== sourceId || entry.lease || done(entry)) continue;
         try { await this.authority(entry); } catch (error) { if (error instanceof AppError && error.code === 'TERMINAL_ACCESS_REVOKED') continue; throw error; }
         await this.boundResources(p, entry, true);
         this.running(); this.sweep(); if (done(entry) || !this.sessions.has(entry.session.id)) continue;

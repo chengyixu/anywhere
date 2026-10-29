@@ -137,12 +137,12 @@ export function createSocialMedia(options: SocialMediaOptions): Required<NonNull
           AttachmentIdsSchema.parse(old.result.attachmentIds);
           for (const id of old.result.attachmentIds) {
             const attachment = await options.attachments.metadata(scope.principal, id);
-            if (attachment.projectId !== scope.projectId || attachment.threadId !== scope.threadId || attachment.ownerId !== scope.principal.ownerId) throw new AppError('FORBIDDEN', 'Retained media belongs to another conversation', 403);
+            if (attachment.threadId !== scope.threadId || attachment.ownerId !== scope.principal.ownerId) throw new AppError('FORBIDDEN', 'Retained media belongs to another conversation', 403);
           }
           await authorize();
           return old.result;
         }
-        await client.query(`INSERT INTO ${schema}.social_media(connection_id,event_id,owner_id,project_id,thread_id,fingerprint) VALUES($1,$2,$3,$4,$5,$6)`, [context.route.connectionId, context.eventId, scope.principal.ownerId, scope.projectId, scope.threadId, hash]);
+        await client.query(`INSERT INTO ${schema}.social_media(connection_id,event_id,owner_id,thread_id,fingerprint) VALUES($1,$2,$3,$4,$5)`, [context.route.connectionId, context.eventId, scope.principal.ownerId, scope.threadId, hash]);
         reserved = true;
         let result: Result = { text: OMITTED, attachmentIds: [] };
         let bytes: Buffer | undefined;
@@ -160,7 +160,7 @@ export function createSocialMedia(options: SocialMediaOptions): Required<NonNull
           const current = await authorize();
           try {
             createAttempted = true;
-            const attachment = await options.attachments.create(current, { projectId: scope.projectId, threadId: scope.threadId, name: selected.name, mimeType: selected.mimeType }, bytes, { signal, authorize });
+            const attachment = await options.attachments.create(current, { threadId: scope.threadId, name: selected.name, mimeType: selected.mimeType }, bytes, { signal, authorize });
             result = { attachmentIds: [attachment.id] };
           } catch (error) {
             if (error instanceof AppError && ['SOCIAL_UNBOUND', 'SOCIAL_DISABLED', 'FORBIDDEN', 'SOCIAL_MEDIA_CONFLICT', 'RESOURCE_DISABLED', 'NOT_FOUND'].includes(error.code)) throw error;

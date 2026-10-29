@@ -10,15 +10,15 @@ await mkdir(directory, { recursive: true });
 const jsonSchemas = Object.fromEntries(Object.entries(schemas).map(([key, schema]) => [key, z.toJSONSchema(schema, { target: 'draft-7', io: 'output' })]));
 await writeFile(resolve(directory, 'schemas.json'), `${JSON.stringify(jsonSchemas, null, 2)}\n`);
 const time = '2026-10-14T00:00:00.000Z';
-const context = { id: 'context-1', ownerId: 'owner-1', projectId: 'project-1', threadId: 'thread-1', sourceId: 'source-1', nativeSessionId: 'native-1', archiveId: 'archive-1', role: 'user', text: '那个手机上说的风控想法', occurredAt: time, sequence: 1, cut: false, metadata: { timestampOrigin: 'archive', platformId: '18446744073709551615' } };
+const context = { id: 'context-1', ownerId: 'owner-1', threadId: 'thread-1', sourceId: 'source-1', nativeSessionId: 'native-1', archiveId: 'archive-1', role: 'user', text: '那个手机上说的风控想法', occurredAt: time, sequence: 1, cut: false, metadata: { timestampOrigin: 'archive', platformId: '18446744073709551615' } };
 const fixtures = {
-  Resource: { id: 'project-1', ownerId: 'owner-1', kind: 'project', name: 'Contract fixture', enabled: true, config: {}, capabilities: [], revision: 1, createdAt: time, updatedAt: time },
-  Principal: { ownerId: 'owner-1', subjectId: 'device-1', admin: false, projectIds: ['project-1'] },
-  SessionBinding: { id: 'binding-1', ownerId: 'owner-1', sourceId: 'source-1', projectId: 'project-1', threadId: 'thread-1', agent: 'pi', nativeSessionId: 'native-1', gatewaySessionId: 'opaque-gateway-session-1', createdAt: time },
+  Resource: { id: 'device-1', ownerId: 'owner-1', kind: 'device', name: 'Contract fixture', enabled: true, config: {}, capabilities: [], revision: 1, createdAt: time, updatedAt: time },
+  Principal: { ownerId: 'owner-1', subjectId: 'device-1', admin: false },
+  SessionBinding: { id: 'binding-1', ownerId: 'owner-1', sourceId: 'source-1', threadId: 'thread-1', agent: 'pi', nativeSessionId: 'native-1', gatewaySessionId: 'opaque-gateway-session-1', createdAt: time },
   ContextItem: context,
   ContextPage: { items: [context], cursor: 1, hasMore: false },
   SearchResult: { hits: [{ item: context, score: 0.032, methods: ['lexical', 'semantic'] }], semantic: 'ready' },
-  Run: { id: 'run-1', ownerId: 'owner-1', projectId: 'project-1', threadId: 'thread-1', requestId: 'request-1', input: 'Recall the phone idea', output: 'The archived idea is available.', mode: 'discuss', state: 'completed', createdAt: time, updatedAt: time },
+  Run: { id: 'run-1', ownerId: 'owner-1', threadId: 'thread-1', requestId: 'request-1', input: 'Recall the phone idea', output: 'The archived idea is available.', mode: 'discuss', state: 'completed', createdAt: time, updatedAt: time },
   Health: { status: 'degraded', version: '0.1.0', database: 'ready', agent: 'unconfigured', archive: 'unconfigured', embeddings: 'unconfigured' },
   ArchiveSyncResult: { imported: 1, bindings: 1, errors: [] },
   CursorResult: { cursor: 1 },
@@ -43,16 +43,14 @@ const paths = {
   '/api/me': { get: endpoint('Principal') },
   '/api/resources': { get: endpoint('Resource', undefined, true), post: endpoint('Resource', 'ResourceInput', false, '201') },
   '/api/resources/{id}': { parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], patch: { requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['patch', 'revision'], properties: { patch: ref('ResourcePatch'), revision: { type: 'integer', minimum: 1 } } } } } }, responses: { '200': response('Resource'), default: response('ApiError') } }, delete: endpoint('Ok') },
-  '/api/bindings': { get: endpoint('SessionBinding', undefined, true), post: endpoint('SessionBinding', 'SessionBindingInput', false, '201') },
-  '/api/attachments':{post:{requestBody:{required:true,content:{'multipart/form-data':{schema:{type:'object',required:['projectId','threadId','file'],properties:{projectId:{type:'string'},threadId:{type:'string'},file:{type:'string',format:'binary'}}}}}},responses:{'201':response('Attachment'),default:response('ApiError')}}},
+  '/api/bindings': { get: endpoint('SessionBinding', undefined, true) },
+  '/api/attachments':{post:{requestBody:{required:true,content:{'multipart/form-data':{schema:{type:'object',required:['threadId','file'],properties:{threadId:{type:'string'},file:{type:'string',format:'binary'}}}}}},responses:{'201':response('Attachment'),default:response('ApiError')}}},
   '/api/attachments/{id}':{parameters:[{name:'id',in:'path',required:true,schema:{type:'string'}}],get:endpoint('Attachment')},
   '/api/archive/sync': { post: endpoint('ArchiveSyncResult') },
   '/api/history': { get: endpoint('HistoryInventory') },
-  '/api/history/adopt': { post: endpoint('HistoryAdoptResult', 'HistoryAdoptInput') },
-  '/api/sources/{id}/history/adopt': { parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], post: endpoint('HistoryAdoptResult', 'NativeHistoryAdoptInput') },
   '/api/context/search': { post: endpoint('SearchResult', 'SearchQuery') },
-  '/api/context/index/status':{get:{...endpoint('EmbeddingStatus'),parameters:[{name:'projectId',in:'query',required:true,schema:{type:'string'}}]}},
-  '/api/context/index/rebuild':{post:{requestBody:{required:true,content:{'application/json':{schema:{type:'object',required:['projectId'],properties:{projectId:{type:'string'}}}}}},responses:{'200':response('ReindexResult'),default:response('ApiError')}}},
+  '/api/context/index/status':{get:endpoint('EmbeddingStatus')},
+  '/api/context/index/rebuild':{post:endpoint('ReindexResult')},
   '/api/context/catchup': { get: endpoint('ContextPage') },
   '/api/context/ack': { post: endpoint('CursorResult', 'CursorAck') },
   '/api/context/{id}': { parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], get: endpoint('ContextItem', undefined, true) },

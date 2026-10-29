@@ -7,7 +7,6 @@ export const ConnectorConfigSchema=z.object({
  binary:AbsolutePath,
  targets:z.array(z.object({id:IdSchema,agentId:IdSchema,expectedTerminalId:IdSchema.optional(),cwd:AbsolutePath.optional()}).strict()).min(1).max(100),
  timeoutMs:z.number().int().positive().max(300_000).optional(),
- memoryDiscovery:z.boolean().optional(),
  env:z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),z.string()).optional(),
 }).strict().refine(value=>new Set(value.targets.map(target=>target.id)).size===value.targets.length);
 export type ConnectorConfig=z.infer<typeof ConnectorConfigSchema>;

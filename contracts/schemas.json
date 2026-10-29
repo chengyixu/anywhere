@@ -1,31 +1,4 @@
 {
-  "NativeHistoryAdoptInput": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "type": "object",
-    "properties": {
-      "nativeWorkspaceId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
-      "agent": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 80
-      },
-      "sessionId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      }
-    },
-    "required": [
-      "nativeWorkspaceId",
-      "agent",
-      "sessionId"
-    ],
-    "additionalProperties": false
-  },
   "MagpieContextHit": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
@@ -387,155 +360,11 @@
     ],
     "additionalProperties": false
   },
-  "HistoryAdoptInput": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "type": "object",
-    "properties": {
-      "sourceId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
-      "threadId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
-      "agent": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 80
-      },
-      "sessionId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      }
-    },
-    "required": [
-      "sourceId",
-      "projectId",
-      "threadId",
-      "agent",
-      "sessionId"
-    ],
-    "additionalProperties": false
-  },
-  "HistoryAdoptResult": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "type": "object",
-    "properties": {
-      "binding": {
-        "type": "object",
-        "properties": {
-          "sourceId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "projectId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "threadId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "agent": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 80
-          },
-          "nativeSessionId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "ownerId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "gatewaySessionId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-          }
-        },
-        "required": [
-          "sourceId",
-          "projectId",
-          "threadId",
-          "agent",
-          "nativeSessionId",
-          "id",
-          "ownerId",
-          "gatewaySessionId",
-          "createdAt"
-        ],
-        "additionalProperties": false
-      },
-      "sync": {
-        "type": "object",
-        "properties": {
-          "imported": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "bindings": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "errors": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "imported",
-          "bindings",
-          "errors"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "required": [
-      "binding",
-      "sync"
-    ],
-    "additionalProperties": false
-  },
   "TerminalOpenInput": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "requestId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
-      "projectId": {
         "type": "string",
         "minLength": 1,
         "maxLength": 256
@@ -572,7 +401,6 @@
     },
     "required": [
       "requestId",
-      "projectId",
       "threadId",
       "targetId",
       "mode",
@@ -586,11 +414,6 @@
     "type": "object",
     "properties": {
       "id": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
-      "projectId": {
         "type": "string",
         "minLength": 1,
         "maxLength": 256
@@ -648,7 +471,6 @@
     },
     "required": [
       "id",
-      "projectId",
       "threadId",
       "targetId",
       "sourceId",
@@ -825,11 +647,6 @@
             "minLength": 1,
             "maxLength": 256
           },
-          "projectId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
           "threadId": {
             "type": "string",
             "minLength": 1,
@@ -883,7 +700,6 @@
         },
         "required": [
           "id",
-          "projectId",
           "threadId",
           "targetId",
           "sourceId",
@@ -963,11 +779,6 @@
             "minLength": 1,
             "maxLength": 256
           },
-          "projectId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
           "threadId": {
             "type": "string",
             "minLength": 1,
@@ -1021,7 +832,6 @@
         },
         "required": [
           "id",
-          "projectId",
           "threadId",
           "targetId",
           "sourceId",
@@ -1280,11 +1090,6 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
-      "projectId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
       "threadId": {
         "type": "string",
         "minLength": 1,
@@ -1312,7 +1117,6 @@
       }
     },
     "required": [
-      "projectId",
       "threadId",
       "name",
       "mimeType"
@@ -1323,11 +1127,6 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
-      "projectId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
       "threadId": {
         "type": "string",
         "minLength": 1,
@@ -1413,7 +1212,6 @@
       }
     },
     "required": [
-      "projectId",
       "threadId",
       "name",
       "mimeType",
@@ -1658,11 +1456,6 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
-      "projectId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
       "consumer": {
         "type": "string",
         "minLength": 1,
@@ -1675,7 +1468,6 @@
       }
     },
     "required": [
-      "projectId",
       "consumer",
       "through"
     ],
@@ -1747,14 +1539,6 @@
         "minLength": 1,
         "maxLength": 256
       },
-      "projectIds": {
-        "type": "array",
-        "items": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 256
-        }
-      },
       "label": {
         "type": "string",
         "minLength": 1,
@@ -1763,7 +1547,6 @@
     },
     "required": [
       "subjectId",
-      "projectIds",
       "label"
     ],
     "additionalProperties": false
@@ -1795,7 +1578,6 @@
       "kind": {
         "type": "string",
         "enum": [
-          "project",
           "thread",
           "device",
           "source",
@@ -1889,7 +1671,6 @@
       "kind": {
         "type": "string",
         "enum": [
-          "project",
           "thread",
           "device",
           "source",
@@ -1987,14 +1768,6 @@
       "admin": {
         "type": "boolean"
       },
-      "projectIds": {
-        "type": "array",
-        "items": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 256
-        }
-      },
       "grantId": {
         "type": "string",
         "minLength": 1,
@@ -2004,47 +1777,7 @@
     "required": [
       "ownerId",
       "subjectId",
-      "admin",
-      "projectIds"
-    ],
-    "additionalProperties": false
-  },
-  "SessionBindingInput": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "type": "object",
-    "properties": {
-      "sourceId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
-      "threadId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
-      "agent": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 80
-      },
-      "nativeSessionId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      }
-    },
-    "required": [
-      "sourceId",
-      "projectId",
-      "threadId",
-      "agent",
-      "nativeSessionId"
+      "admin"
     ],
     "additionalProperties": false
   },
@@ -2052,12 +1785,17 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
-      "sourceId": {
+      "id": {
         "type": "string",
         "minLength": 1,
         "maxLength": 256
       },
-      "projectId": {
+      "ownerId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "sourceId": {
         "type": "string",
         "minLength": 1,
         "maxLength": 256
@@ -2073,16 +1811,6 @@
         "maxLength": 80
       },
       "nativeSessionId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
-      "id": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
-      "ownerId": {
         "type": "string",
         "minLength": 1,
         "maxLength": 256
@@ -2099,13 +1827,11 @@
       }
     },
     "required": [
-      "sourceId",
-      "projectId",
+      "id",
+      "ownerId",
       "threadId",
       "agent",
       "nativeSessionId",
-      "id",
-      "ownerId",
       "gatewaySessionId",
       "createdAt"
     ],
@@ -2121,11 +1847,6 @@
         "maxLength": 256
       },
       "ownerId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
-      "projectId": {
         "type": "string",
         "minLength": 1,
         "maxLength": 256
@@ -2186,9 +1907,7 @@
     "required": [
       "id",
       "ownerId",
-      "projectId",
       "threadId",
-      "sourceId",
       "nativeSessionId",
       "archiveId",
       "role",
@@ -2215,11 +1934,6 @@
               "maxLength": 256
             },
             "ownerId": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 256
-            },
-            "projectId": {
               "type": "string",
               "minLength": 1,
               "maxLength": 256
@@ -2280,9 +1994,7 @@
           "required": [
             "id",
             "ownerId",
-            "projectId",
             "threadId",
-            "sourceId",
             "nativeSessionId",
             "archiveId",
             "role",
@@ -2320,11 +2032,6 @@
         "minLength": 1,
         "maxLength": 4000
       },
-      "projectId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
       "limit": {
         "default": 12,
         "type": "integer",
@@ -2361,11 +2068,6 @@
             "maxLength": 256
           },
           "ownerId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "projectId": {
             "type": "string",
             "minLength": 1,
             "maxLength": 256
@@ -2426,9 +2128,7 @@
         "required": [
           "id",
           "ownerId",
-          "projectId",
           "threadId",
-          "sourceId",
           "nativeSessionId",
           "archiveId",
           "role",
@@ -2475,11 +2175,6 @@
                   "maxLength": 256
                 },
                 "ownerId": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 256
-                },
-                "projectId": {
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 256
@@ -2540,9 +2235,7 @@
               "required": [
                 "id",
                 "ownerId",
-                "projectId",
                 "threadId",
-                "sourceId",
                 "nativeSessionId",
                 "archiveId",
                 "role",
@@ -2594,11 +2287,6 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
-      "projectId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
       "threadId": {
         "type": "string",
         "minLength": 1,
@@ -2639,7 +2327,6 @@
       }
     },
     "required": [
-      "projectId",
       "threadId",
       "input",
       "requestId",
@@ -2657,11 +2344,6 @@
         "maxLength": 256
       },
       "ownerId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
-      "projectId": {
         "type": "string",
         "minLength": 1,
         "maxLength": 256
@@ -2732,7 +2414,6 @@
     "required": [
       "id",
       "ownerId",
-      "projectId",
       "threadId",
       "requestId",
       "input",
@@ -3025,11 +2706,6 @@
       "topicKind": {
         "type": "string"
       },
-      "projectId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
       "threadId": {
         "type": "string",
         "minLength": 1,
@@ -3062,7 +2738,6 @@
       "connectionId",
       "senderId",
       "chatId",
-      "projectId",
       "threadId"
     ],
     "additionalProperties": false

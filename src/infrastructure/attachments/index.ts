@@ -26,11 +26,10 @@ export class AttachmentStore {
   private ready() {
     return this.#ready ??= this.options.pool.query(`SELECT 1 FROM ${this.#schema}.attachments LIMIT 0`).then(() => {});
   }
-  private async scope(p: Principal, projectId: string, threadId: string) {
-    const project = await this.options.store.getResource(p, projectId);
+  private async scope(p: Principal, threadId: string) {
     const thread = await this.options.store.getResource(p, threadId);
-    if (project.kind !== 'project' || thread.kind !== 'thread' || thread.parentId !== project.id) throw new AppError('INVALID_THREAD', 'Attachment thread does not belong to the project');
-    if (!project.enabled || !thread.enabled) throw new AppError('RESOURCE_DISABLED', 'Project or thread is disabled', 403);
+    if (thread.kind !== 'thread') throw new AppError('INVALID_THREAD', 'Attachments belong to a thread');
+    if (!thread.enabled) throw new AppError('RESOURCE_DISABLED', 'Thread is disabled', 403);
   }
   private async extract(input: AttachmentInput, bytes: Buffer, signal?: AbortSignal): Promise<ExtractionResult> {
     const method = mediaMethod(input.mimeType)!;
@@ -82,7 +81,7 @@ export class AttachmentStore {
   }
   async create(p: Principal, value: AttachmentInput, bytes: Buffer, options: { signal?: AbortSignal; authorize?: () => Promise<Principal> } = {}): Promise<Attachment> {
     const input = AttachmentInputSchema.parse(value);
-    await this.scope(p, input.projectId, input.threadId);
+    await this.scope(p, input.threadId);
     if (!bytes.length || bytes.length > (this.options.maxBytes ?? 10 * 1024 * 1024)) throw new AppError('ATTACHMENT_SIZE', 'Attachment must be nonempty and within the configured size limit', 413);
     if (input.mimeType === 'image/png' && !bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw new AppError('INVALID_ATTACHMENT', 'PNG signature does not match its media type');
     if (input.mimeType === 'image/jpeg' && !(bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255)) throw new AppError('INVALID_ATTACHMENT', 'JPEG signature does not match its media type');
@@ -110,13 +109,13 @@ export class AttachmentStore {
       // admission with its current subject/grants instead of the stale snapshot.
       const current = options.authorize ? await options.authorize() : p;
       if (current.ownerId !== p.ownerId) throw new AppError('FORBIDDEN', 'Attachment submitting owner changed during extraction', 403);
-      await this.scope(current, input.projectId, input.threadId);
+      await this.scope(current, input.threadId);
       const file = AttachmentSchema.parse({
         ...input, id, ownerId: current.ownerId, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), createdAt: new Date().toISOString(),
         ...result, extraction: result.text !== undefined ? 'text' : 'unsupported',
       });
       metadataWriteAttempted = true;
-      await this.options.pool.query(`INSERT INTO ${this.#schema}.attachments(id,owner_id,project_id,thread_id,data)VALUES($1,$2,$3,$4,$5)`, [file.id, file.ownerId, file.projectId, file.threadId, file]);
+      await this.options.pool.query(`INSERT INTO ${this.#schema}.attachments(id,owner_id,thread_id,data)VALUES($1,$2,$3,$4)`, [file.id, file.ownerId, file.threadId, file]);
       return file;
     } catch (error) {
       // A disconnected INSERT can have committed; retain its original rather
@@ -129,7 +128,7 @@ export class AttachmentStore {
     await this.ready();
     const row = (await this.options.pool.query<{ data: Attachment }>(`SELECT data FROM ${this.#schema}.attachments WHERE id=$1 AND owner_id=$2`, [id, p.ownerId])).rows[0];
     if (!row) throw new AppError('NOT_FOUND', 'Attachment not found', 404);
-    await this.scope(p, row.data.projectId, row.data.threadId);
+    await this.scope(p, row.data.threadId);
     return row.data;
   }
   async read(p: Principal, id: string) {

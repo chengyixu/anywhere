@@ -42,7 +42,7 @@ export class PiAgentRunner implements AgentRunner {
   }
   async run(run: Run, tools: AgentTools, onText?: (text: string) => void): Promise<string> {
     if (run.mode === 'attach' || run.targetId) throw new AppError('invalid_agent_mode', 'Explicit native targets use the native runtime');
-    const threadKey = createHash('sha256').update(JSON.stringify([run.ownerId, run.projectId, run.threadId])).digest('hex');
+    const threadKey = createHash('sha256').update(JSON.stringify([run.ownerId, run.threadId])).digest('hex');
     if (this.active.has(run.id) || this.threads.has(threadKey)) throw new AppError('agent_busy', 'This thread already has an active discussion', 409);
     const current: { session?: AgentSession; cancelled: boolean } = { cancelled: false };
     this.active.set(run.id, current); this.threads.add(threadKey);

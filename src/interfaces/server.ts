@@ -72,7 +72,7 @@ export function readServerConfig(env: NodeJS.ProcessEnv): ServerConfig {
   if (env.ANYWHERE_BOOTSTRAP_TOKEN?.trim()) {
     requiredGroup(env, ['ANYWHERE_BOOTSTRAP_TOKEN', 'ANYWHERE_OWNER_ID']);
     if (env.ANYWHERE_BOOTSTRAP_TOKEN.length < 32 || /\s/.test(env.ANYWHERE_BOOTSTRAP_TOKEN)) throw new AppError('INVALID_CONFIG', 'Bootstrap token must contain at least 32 non-whitespace characters');
-    config.bootstrap = { token: env.ANYWHERE_BOOTSTRAP_TOKEN, principal: PrincipalSchema.parse({ ownerId: env.ANYWHERE_OWNER_ID, subjectId: env.ANYWHERE_BOOTSTRAP_SUBJECT_ID ?? env.ANYWHERE_OWNER_ID, admin: true, projectIds: [] }) };
+    config.bootstrap = { token: env.ANYWHERE_BOOTSTRAP_TOKEN, principal: PrincipalSchema.parse({ ownerId: env.ANYWHERE_OWNER_ID, subjectId: env.ANYWHERE_BOOTSTRAP_SUBJECT_ID ?? env.ANYWHERE_OWNER_ID, admin: true }) };
   }
   if (requiredGroup(env, ['MAGPIE_API_URL', 'MAGPIE_API_KEY', 'MAGPIE_MODEL'])) {
     if (!env.ANYWHERE_STATE_DIR?.trim()) throw new AppError('SERVER_UNCONFIGURED', 'ANYWHERE_STATE_DIR is required for persistent Pi sessions', 503);
@@ -141,7 +141,7 @@ export async function startServer(config: ServerConfig, hooks: ServerHooks = {},
       const stagedRef=`WX_${createHash('sha256').update(resource.id+randomUUID()).digest('hex').toUpperCase()}`;
       return new WeixinQrLogin({credentialRef:stagedRef,appId:typeof resource.config.appId==='string'?resource.config.appId:'bot',clientVersion:typeof resource.config.clientVersion==='string'?resource.config.clientVersion:'2.4.10'},channelSecrets);
     }}):undefined;
-    const socials=manager?createSocialSupervisor({principal:{ownerId:config.channelOwnerId!,subjectId:'social-supervisor',admin:true,projectIds:[]},service,manager}):undefined;
+    const socials=manager?createSocialSupervisor({principal:{ownerId:config.channelOwnerId!,subjectId:'social-supervisor',admin:true},service,manager}):undefined;
     const terminals=new TerminalBroker(store);const terminalSweep=setInterval(()=>terminals.sweep(),1000);terminalSweep.unref();
     const app = createApp({ store, service, terminals, corsOrigins: config.corsOrigins, webRoot: config.webRoot,attachments,socialControl,telegramWebhook:manager?(id,secret,update)=>manager.acceptTelegramWebhook(id,secret,update):undefined });
     const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port });

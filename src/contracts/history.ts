@@ -13,11 +13,5 @@ export const HistoryInventorySchema = z.object({
   sessions: z.array(HistorySessionSchema).max(HISTORY_SESSION_LIMIT),
   limit: z.literal(HISTORY_SESSION_LIMIT), possiblyTruncated: z.boolean(),
 }).strict();
-/** Select an existing Magpie identity; adoption never allocates a replacement session ID. */
-export const HistoryAdoptInputSchema = z.object({
-  sourceId: IdSchema, projectId: IdSchema, threadId: IdSchema,
-  agent: HistorySessionSchema.shape.agent, sessionId: HistorySessionSchema.shape.id,
-}).strict();
 export type HistorySession = z.infer<typeof HistorySessionSchema>;
 export type HistoryInventory = z.infer<typeof HistoryInventorySchema>;
-export type HistoryAdoptInput = z.infer<typeof HistoryAdoptInputSchema>;

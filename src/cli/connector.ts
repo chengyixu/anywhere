@@ -6,7 +6,7 @@ import { readProtectedJson } from '../client/config.js';
 import {ConnectorConfigSchema,type ConnectorConfig} from '../contracts/connector.js';
 export {ConnectorConfigSchema,type ConnectorConfig} from '../contracts/connector.js';
 export interface NativeRuntime { execute(task: RuntimeTask): Promise<RuntimeResult>; }
-export interface ConnectorOptions { once?: boolean; pollMs?: number; signal?: AbortSignal; runtime?: NativeRuntime; discovery?:{tick():Promise<{adopted:number;unmapped:number;unavailable:number;uncertain:number}>}; }
+export interface ConnectorOptions { once?: boolean; pollMs?: number; signal?: AbortSignal; runtime?: NativeRuntime; }
 function validateConfig(value: unknown): ConnectorConfig {
   const result = ConnectorConfigSchema.safeParse(value);
   if (!result.success) throw new AnywhereApiError('configuration', 'Invalid connector configuration; provide an absolute local binary and unique selected target IDs with agent IDs');
@@ -24,27 +24,15 @@ export async function runConnector(client: AnywhereClient, input: ConnectorConfi
   const runtime = options.runtime ?? new (await import('../infrastructure/runtime/herdr.js')).HerdrRuntime(config);
   const counts = { claimed: 0, completed: 0 };
   const seen = new Set<string>();
-  const discovery=config.memoryDiscovery?(options.discovery??new (await import('./native-history.js')).NativeHistoryDiscovery(client,config)):undefined;
-  let nextDiscovery=0,discoveryPending:Promise<void>|undefined,stopped=false;
-  const discover=()=>{
-    if(!discovery||discoveryPending||stopped||options.signal?.aborted||Date.now()<nextDiscovery)return;
-    nextDiscovery=Date.now()+30000;
-    discoveryPending=(async()=>{try{const result=await discovery.tick();if(result.unavailable||result.uncertain)console.error(`Anywhere native memory discovery: ${result.unavailable} unavailable, ${result.uncertain} uncertain`);}catch{console.error('Anywhere native memory discovery is unavailable');}})().finally(()=>{discoveryPending=undefined;});
-  };
-  const discoveryTimer=discovery&&!options.once?setInterval(discover,1000):undefined;
-  try{
-  discover();
-  if(options.once)await discoveryPending;
   while (!options.signal?.aborted) {
     const task = await client.claimRuntime(config.sourceId);
     if (task) {
       if (seen.has(task.id)) throw new AnywhereApiError('unknown_outcome', 'Previously claimed task was offered again; native execution was not repeated');
       seen.add(task.id); counts.claimed++;
       const target = (await client.listResources()).find(resource => resource.id === task.targetId);
-      const projectId = target?.kind === 'workspace' ? target.parentId : target?.config.projectId;
       const sourceId = target?.kind === 'workspace' ? target.config.sourceId : target?.id;
       const nativeTargetId = target?.config.nativeTargetId;
-      const registered = target && (target.kind === 'workspace' || target.kind === 'source') && target.enabled && target.ownerId === principal.ownerId && sourceId === config.sourceId && typeof projectId === 'string' && (principal.admin || principal.projectIds.includes(projectId)) && typeof nativeTargetId === 'string' && config.targets.some(local => local.id === nativeTargetId);
+      const registered = target && (target.kind === 'workspace' || target.kind === 'source') && target.enabled && target.ownerId === principal.ownerId && sourceId === config.sourceId && typeof nativeTargetId === 'string' && config.targets.some(local => local.id === nativeTargetId);
       let result: RuntimeResult;
       if (!registered) {
         result = { state: 'failed', output: '', error: 'Runtime target resource is unavailable or does not map to a selected local target' };
@@ -63,5 +51,4 @@ export async function runConnector(client: AnywhereClient, input: ConnectorConfi
     catch (error) { if (options.signal?.aborted) break; throw error; }
   }
   return counts;
-  }finally{stopped=true;if(discoveryTimer)clearInterval(discoveryTimer);await discoveryPending;}
 }

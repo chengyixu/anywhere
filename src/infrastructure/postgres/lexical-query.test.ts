@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fullTextQuery} from './lexical-query.js';
+import {hasCjk, substringPattern} from './lexical-query.js';
 
-test('full-text normalization fixes only complete bullet lists',()=>{
- assert.equal(fullTextQuery('- 落户\n- 出勤\n- 两个公司的税务'),'落户 OR 出勤 OR 两个公司的税务');
- assert.equal(fullTextQuery('Panor Codex latest work'),'Panor Codex latest work');
- assert.equal(fullTextQuery('落户\nordinary prose'),'落户\nordinary prose');
- assert.equal(fullTextQuery('- 落户\nordinary prose'),'- 落户\nordinary prose');
- assert.equal(fullTextQuery('- 落户'),'- 落户');
- assert.equal(fullTextQuery('---'),'---');
+test('CJK text is matched as a substring, words are matched by the text index',()=>{
+ assert.equal(hasCjk('落户'),true);
+ assert.equal(hasCjk('出勤 attendance'),true);
+ assert.equal(hasCjk('interview prep'),false);
+});
+
+test('a substring pattern matches the query literally',()=>{
+ assert.equal(substringPattern('100%_done\\'),'%100\\%\\_done\\\\%');
 });

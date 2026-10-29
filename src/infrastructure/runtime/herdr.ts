@@ -2,11 +2,12 @@ import { spawn } from 'node:child_process';
 import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { ConnectorConfigSchema, type ConnectorConfig } from '../../contracts/connector.js';
-import { NativeSessionIdentitySchema } from '../../contracts/native-history.js';
 import { RuntimeTaskSchema, type RuntimeResult, type RuntimeTask } from '../../contracts/index.js';
 import { AppError } from '../../domain/ports.js';
 
 export type HerdrConfig = ConnectorConfig;
+/** Identity Herdr reports for the agent session behind a pane. */
+const NativeSessionIdentitySchema = z.object({ source: z.string().min(1), agent: z.string().min(1).max(80), kind: z.enum(['id', 'path']), value: z.string().min(1) }).strict();
 const SequenceSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const AgentSchema = z.object({
   terminal_id: z.string().min(1), pane_id: z.string().min(1), workspace_id: z.string().min(1), tab_id: z.string().min(1),
