@@ -268,3 +268,14 @@ test('memory truncation preserves provenance and avoids splitting Unicode surrog
   await dispatchFixture({hits:[center],inspect:tools=>{memory=tools.preparedMemory;}}).dispatch();
   assert.deepEqual(memory!.items,[{...center.item,text:'x'.repeat(5999),cut:true}]);
 });
+
+test('a query over the embedding budget is fitted before it is embedded, and keyword search keeps the whole query',async()=>{
+  const long='long run input '.repeat(300);
+  const {store,calls}=fixture();
+  const embeddings:Embeddings={model:'configured-model',async fitQuery(text){return text.slice(0,100);},async embed(...args){calls.embed.push(args);if(args[0][0]!.length>100)throw new AppError('embedding_context_exceeded','too long');return [[1,0]];}};
+  const service=new AnywhereService({store:store as Store,embeddings});
+  const result=await service.search(principal,{query:long,limit:12,mode:'hybrid'});
+  assert.equal(result.semantic,'ready');
+  assert.equal(calls.embed[0]![0][0],long.slice(0,100));
+  assert.equal(calls.lexical[0]![1],long);
+});

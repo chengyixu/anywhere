@@ -46,6 +46,15 @@ export class GemmaEmbeddings implements Embeddings {
     }
     return this.infer(input);
   }
+  async fitQuery(text: string): Promise<string> {
+    const chars = Array.from(text);
+    const fits = async (end: number) => await this.tokenCount(prompt(chars.slice(0, end).join(''), 'query')) <= EMBEDDING_REQUEST_TOKENS;
+    if (await fits(chars.length)) return text;
+    let low = 0, high = chars.length - 1;
+    while (low < high) { const end = low + Math.ceil((high - low) / 2); if (await fits(end)) low = end; else high = end - 1; }
+    if (low === 0) throw new AppError('embedding_context_exceeded', 'Gemma context cannot fit a query character with its prompt');
+    return chars.slice(0, low).join('');
+  }
   async embedChunks(text: string, signal?:AbortSignal): Promise<EmbeddingChunk[]> {
     if (!text || text.length > EMBEDDING_MAX_DOCUMENT_CHARACTERS * 2) throw new AppError('invalid_embedding_input', 'Document exceeds configured chunk indexing bounds');
     const chars = Array.from(text);

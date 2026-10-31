@@ -76,3 +76,15 @@ test('scalar query and document inputs over the physical batch or context fail b
     assert.deepEqual(await adapter.embed(['short query'], 'query'), [[0.6, 0.8]]);
   });
 });
+
+test('a query longer than the request budget is cut to the longest prefix the tokenizer accepts', async () => {
+  await runner(async (adapter, seen) => {
+    assert.equal(typeof adapter.fitQuery, 'function', 'long run input needs a measured query prefix');
+    assert.equal(await adapter.fitQuery('short query'), 'short query');
+    const long = '甲😀é'.repeat(1800);
+    const fitted = await adapter.fitQuery(long);
+    assert.ok(fitted.length > 0 && fitted.length < long.length && long.startsWith(fitted));
+    assert.deepEqual(await adapter.embed([fitted], 'query'), [[0.6, 0.8]]);
+    assert.equal(seen.inputs.length, 1);
+  });
+});

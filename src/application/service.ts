@@ -73,7 +73,7 @@ export class AnywhereService {
         if(!semanticRequested)return [];
         const embeddings=this.#options.embeddings;
         if(!embeddings)throw new AppError('EMBEDDINGS_UNCONFIGURED','Semantic search is not configured',503);
-        const vectors=await embeddings.embed([q.query],'query');
+        const vectors=await embeddings.embed([embeddings.fitQuery?await embeddings.fitQuery(q.query):q.query],'query');
         if(!vectors[0])throw new AppError('EMBEDDING_INVALID','No query embedding returned',502);
         return this.store.searchVector(p,vectors[0],embeddings.model,q.limit);
       })(),

@@ -65,6 +65,6 @@ export interface MagpieContextReader {
 }
 export interface ArchiveReader { read(binding: SessionBinding): Promise<ArchiveExchange[]>; }
 export interface EmbeddingChunk { ordinal:number; start:number; end:number; vector:number[]; }
-export interface Embeddings { readonly model: string; embed(texts: string[], purpose: 'query' | 'document'): Promise<number[][]>; embedChunks?(text:string,signal?:AbortSignal):Promise<EmbeddingChunk[]>; }
+export interface Embeddings { readonly model: string; embed(texts: string[], purpose: 'query' | 'document'): Promise<number[][]>; /** Longest leading part of a query that fits one embedding request; measured, never estimated. */ fitQuery?(text:string):Promise<string>; embedChunks?(text:string,signal?:AbortSignal):Promise<EmbeddingChunk[]>; }
 export interface AgentRunner { run(run: Run, tools: AgentTools, onText?: (text: string) => void): Promise<string>; cancel?(runId: string): Promise<void>; }
 export interface AgentTools { search(query: string): Promise<SearchResult>; fetch(id: string): Promise<ContextItem[]>; recent?():Promise<ContextItem[]>; authorize?():Promise<void>; preparedMemory?:{items:ContextItem[];notice:string;native?:MagpieContextSearch}; nativeSearch?(query:string):Promise<MagpieContextSearch>; nativeRead?(input:MagpieContextReadInput):Promise<MagpieContextRead>; }
