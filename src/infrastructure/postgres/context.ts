@@ -119,25 +119,24 @@ export class ContextStore extends RegistryStore {
   async searchVector(principal: Principal, vector: number[], model: string, limit: number): Promise<SearchHit[]> {
     requireVector(vector); bounded(limit,50);
     return this.tx(async c => {
-      // Score each distinct vector once (chunks repeat boilerplate heavily), then fan out to the chunks that use it behind the scope and freshness guards.
+      // Score each distinct vector once (chunks repeat boilerplate heavily), collapse chunks to their best score per parent, and only then apply
+      // the scope and freshness guards: this keeps the wide context join to one row per parent and makes the plan independent of work_mem.
       // Ranking stays exact; materialize scalars, then fetch only the ranked parent payloads.
       const result = await c.query<ContextRow>(`WITH scores AS MATERIALIZED (
         SELECT v.digest,1-(v.value <=> $4::vector) AS score FROM embedding_vectors v WHERE v.model=$2 AND v.dimensions=$3
+      ), hits AS MATERIALIZED (
+        SELECT e.context_id,max(s.score) AS score FROM scores s JOIN embedding_chunks e ON e.model=$2 AND e.digest=s.digest GROUP BY e.context_id
       ), scored AS MATERIALIZED (
-        SELECT c.id,c.sequence,s.score
-        FROM scores s JOIN embedding_chunks e ON e.model=$2 AND e.digest=s.digest
-        JOIN embedding_indexes i ON i.context_id=e.context_id AND i.model=e.model
-        JOIN context c ON c.id=e.context_id JOIN resources t ON t.id=c.thread_id
+        SELECT c.id,c.sequence,h.score
+        FROM hits h JOIN embedding_indexes i ON i.context_id=h.context_id AND i.model=$2
+        JOIN context c ON c.id=h.context_id JOIN resources t ON t.id=c.thread_id
         WHERE c.owner_id=$1 AND (t.data->>'enabled')::boolean AND i.index_version=$6 AND i.source_fingerprint=c.fingerprint
         UNION ALL
-        SELECT c.id,c.sequence,CASE WHEN c.owner_id=$1
-          AND (t.data->>'enabled')::boolean AND e.model=$2 AND e.dimensions=$3
-          THEN 1-(e.value <=> $4::vector) END AS score
+        SELECT c.id,c.sequence,1-(e.value <=> $4::vector) AS score
         FROM embeddings e JOIN context c ON c.id=e.context_id JOIN resources t ON t.id=c.thread_id
         WHERE c.owner_id=$1 AND e.model=$2 AND e.dimensions=$3 AND (t.data->>'enabled')::boolean
           AND NOT EXISTS(SELECT 1 FROM embedding_indexes i WHERE i.context_id=c.id AND i.model=$2)
-      ), parents AS (SELECT id,sequence,max(score) AS score FROM scored WHERE score IS NOT NULL GROUP BY id,sequence),
-      ranked AS MATERIALIZED (SELECT id,sequence,score FROM parents ORDER BY score DESC,sequence DESC LIMIT $5)
+      ), ranked AS MATERIALIZED (SELECT id,sequence,score FROM scored ORDER BY score DESC,sequence DESC LIMIT $5)
       SELECT c.data,r.sequence,r.score FROM ranked r JOIN context c ON c.id=r.id ORDER BY r.score DESC,r.sequence DESC`, [principal.ownerId,model,vector.length,JSON.stringify(vector),limit,EMBEDDING_INDEX_VERSION]);
       return result.rows.map(row=>({item:item(row),score:Number(row.score),methods:['semantic']}));
     });

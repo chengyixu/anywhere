@@ -97,7 +97,8 @@ test('vector ranking materializes scalar scores and fetches wide parent payloads
     assert.ok(producers.every(node => !outputs(node).some(output => /^(?:\w+\.)?value$/.test(output))), 'Compute scalar scores before materializing; do not spill 768-dimensional vectors');
     const scores = producers.find(node => outputs(node).some(output => output.includes('<=>')));
     assert.equal(scores?.['Actual Rows'],2,'Score each distinct vector once, not every chunk that repeats it');
-    assert.ok(producers.some(node => node['Actual Rows'] === 2048 && node !== scores),'Every eligible chunk still reaches parent ranking');
+    assert.ok(producers.some(node => node['Actual Rows'] === 128 && node !== scores),'Chunks collapse to their parent (128 parents, best score each) before the guards and the wide context join');
+    assert.ok(!producers.some(node => node['Actual Rows'] === 2048),'No materialized step carries one row per chunk');
     const ranked = producers.find(node => node['Node Type'] === 'Limit');
     assert.equal(ranked?.['Actual Rows'],8,'Apply the parent limit before any materialized payload fetch');
     assert.ok(producers.every(node => !nodes(node).some(child => child['Node Type'] === 'Limit') || node === ranked), 'No candidate cap may discard chunks before exact parent ranking');
