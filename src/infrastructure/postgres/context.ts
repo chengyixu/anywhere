@@ -119,14 +119,16 @@ export class ContextStore extends RegistryStore {
   async searchVector(principal: Principal, vector: number[], model: string, limit: number): Promise<SearchHit[]> {
     requireVector(vector); bounded(limit,50);
     return this.tx(async c => {
-      // Keep exact scoring behind scope and metadata guards; materialize scalars, then fetch only the ranked parent payloads.
-      const result = await c.query<ContextRow>(`WITH scored AS MATERIALIZED (
-        SELECT c.id,c.sequence,CASE WHEN c.owner_id=$1
-          AND (t.data->>'enabled')::boolean AND e.model=$2 AND e.dimensions=$3 AND i.index_version=$6 AND i.source_fingerprint=c.fingerprint
-          THEN 1-(e.value <=> $4::vector) END AS score
-        FROM embedding_chunks e JOIN embedding_indexes i ON i.context_id=e.context_id AND i.model=e.model
+      // Score each distinct vector once (chunks repeat boilerplate heavily), then fan out to the chunks that use it behind the scope and freshness guards.
+      // Ranking stays exact; materialize scalars, then fetch only the ranked parent payloads.
+      const result = await c.query<ContextRow>(`WITH scores AS MATERIALIZED (
+        SELECT v.digest,1-(v.value <=> $4::vector) AS score FROM embedding_vectors v WHERE v.model=$2 AND v.dimensions=$3
+      ), scored AS MATERIALIZED (
+        SELECT c.id,c.sequence,s.score
+        FROM scores s JOIN embedding_chunks e ON e.model=$2 AND e.digest=s.digest
+        JOIN embedding_indexes i ON i.context_id=e.context_id AND i.model=e.model
         JOIN context c ON c.id=e.context_id JOIN resources t ON t.id=c.thread_id
-        WHERE c.owner_id=$1 AND e.model=$2 AND e.dimensions=$3 AND (t.data->>'enabled')::boolean
+        WHERE c.owner_id=$1 AND (t.data->>'enabled')::boolean AND i.index_version=$6 AND i.source_fingerprint=c.fingerprint
         UNION ALL
         SELECT c.id,c.sequence,CASE WHEN c.owner_id=$1
           AND (t.data->>'enabled')::boolean AND e.model=$2 AND e.dimensions=$3
@@ -194,8 +196,10 @@ export class ContextStore extends RegistryStore {
       await c.query('DELETE FROM embedding_indexes WHERE context_id=$1 AND model=$2',[contextId,model]);
       await c.query(`INSERT INTO embedding_indexes(context_id,model,index_version,dimensions,source_digest,source_fingerprint,source_characters,chunk_count)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[contextId,model,EMBEDDING_INDEX_VERSION,dimensions,createHash('sha256').update(row.text).digest('hex'),row.fingerprint,characters,chunks.length]);
-      for (const chunk of chunks) await c.query(`INSERT INTO embedding_chunks(context_id,model,ordinal,start_character,end_character,dimensions,value)
-        VALUES($1,$2,$3,$4,$5,$6,$7::vector)`,[contextId,model,chunk.ordinal,chunk.start,chunk.end,dimensions,JSON.stringify(chunk.vector)]);
+      for (const chunk of chunks) await c.query(`WITH vector AS (INSERT INTO embedding_vectors(model,digest,dimensions,value)
+          VALUES($2,md5($7::vector::text),$6,$7::vector) ON CONFLICT DO NOTHING)
+        INSERT INTO embedding_chunks(context_id,model,ordinal,start_character,end_character,dimensions,digest)
+        VALUES($1,$2,$3,$4,$5,$6,md5($7::vector::text))`,[contextId,model,chunk.ordinal,chunk.start,chunk.end,dimensions,JSON.stringify(chunk.vector)]);
       await c.query('DELETE FROM embeddings WHERE context_id=$1 AND model=$2',[contextId,model]);
       await c.query('DELETE FROM embedding_jobs WHERE context_id=$1 AND (model IS NULL OR model=$2)',[contextId,model]);
     });

@@ -56,10 +56,13 @@ test('vector ranking materializes scalar scores and fetches wide parent payloads
   [admin.ownerId,threadId,binding.id,binding.nativeSessionId]);
   await pool.query(`INSERT INTO "${schema}".embedding_indexes(context_id,model,index_version,dimensions,source_digest,source_fingerprint,source_characters,chunk_count)
     SELECT id,'performance',$2,768,md5(text),fingerprint,length(text),16 FROM "${schema}".context WHERE thread_id=$1`, [threadId,EMBEDDING_INDEX_VERSION]);
-  await pool.query(`INSERT INTO "${schema}".embedding_chunks(context_id,model,ordinal,start_character,end_character,dimensions,value)
-    SELECT $1||'-'||n,'performance',ordinal,ordinal*2304,(ordinal+1)*2304,768,
-      ('['||CASE WHEN n=2 OR (n=1 AND ordinal=15) THEN '1,0' ELSE '0,1' END||repeat(',0',766)||']')::vector
-    FROM generate_series(1,128) n CROSS JOIN generate_series(0,15) ordinal`, [threadId]);
+  // 2,048 chunks share two vectors, as in production where ~98% of chunks repeat boilerplate; each distinct vector is stored once.
+  await pool.query(`INSERT INTO "${schema}".embedding_vectors(model,digest,dimensions,value)
+    SELECT 'performance',md5(v::text),768,v FROM (VALUES (('[1,0'||repeat(',0',766)||']')::vector),(('[0,1'||repeat(',0',766)||']')::vector)) x(v)`);
+  await pool.query(`INSERT INTO "${schema}".embedding_chunks(context_id,model,ordinal,start_character,end_character,dimensions,digest)
+    SELECT $1||'-'||n,'performance',ordinal,ordinal*2304,(ordinal+1)*2304,768,md5(v::text)
+    FROM generate_series(1,128) n CROSS JOIN generate_series(0,15) ordinal
+    CROSS JOIN LATERAL (SELECT ('['||CASE WHEN n=2 OR (n=1 AND ordinal=15) THEN '1,0' ELSE '0,1' END||repeat(',0',766)||']')::vector AS v) x`, [threadId]);
   for (const relation of ['context','embedding_indexes','embedding_chunks','resources']) await pool.query(`ANALYZE "${schema}".${relation}`);
 
   const observed = new Pool({ connectionString: databaseUrl, max: 1 });
@@ -93,12 +96,25 @@ test('vector ranking materializes scalar scores and fetches wide parent payloads
     assert.ok(producers.every(node => !outputs(node).some(output => /^(?:\w+\.)?data$/.test(output))), 'Do not copy wide archived JSON into materialized ranking rows');
     assert.ok(producers.every(node => !outputs(node).some(output => /^(?:\w+\.)?value$/.test(output))), 'Compute scalar scores before materializing; do not spill 768-dimensional vectors');
     const scores = producers.find(node => outputs(node).some(output => output.includes('<=>')));
-    assert.equal(scores?.['Actual Rows'],2048,'Score every eligible chunk before collapsing parents');
+    assert.equal(scores?.['Actual Rows'],2,'Score each distinct vector once, not every chunk that repeats it');
+    assert.ok(producers.some(node => node['Actual Rows'] === 2048 && node !== scores),'Every eligible chunk still reaches parent ranking');
     const ranked = producers.find(node => node['Node Type'] === 'Limit');
     assert.equal(ranked?.['Actual Rows'],8,'Apply the parent limit before any materialized payload fetch');
     assert.ok(producers.every(node => !nodes(node).some(child => child['Node Type'] === 'Limit') || node === ranked), 'No candidate cap may discard chunks before exact parent ranking');
     t.diagnostic(JSON.stringify({ chunks:scores?.['Actual Rows'],scoreWidth:scores?.['Plan Width'],tempWritten:plan['Temp Written Blocks'],parents:ranked?.['Actual Rows'] }));
   } finally { await observed.end(); }
+});
+
+test('identical chunk vectors are stored once and survive other chunks being replaced', async () => {
+  const { items } = await evidence(['first twin','second twin']);
+  const chunk = (item: ContextItem) => [{ ordinal: 0, start: 0, end: item.text.length, vector: [0.6, 0.8] }];
+  await store.saveEmbeddingChunks(items[0]!.id,'twins',chunk(items[0]!));
+  await store.saveEmbeddingChunks(items[1]!.id,'twins',chunk(items[1]!));
+  await store.saveEmbeddingChunks(items[0]!.id,'twins',[{ ordinal: 0, start: 0, end: items[0]!.text.length, vector: [0.8, 0.6] }]);
+  assert.equal((await pool.query(`SELECT 1 FROM "${schema}".embedding_vectors WHERE model='twins' AND digest IN (SELECT digest FROM "${schema}".embedding_chunks WHERE model='twins')`)).rowCount,2);
+  const hits = await store.searchVector(reader,[0.6,0.8],'twins',2);
+  assert.deepEqual(hits.map(hit => hit.item.id),[items[1]!.id,items[0]!.id]);
+  assert.ok(hits[0]!.score > 0.999999 && hits[1]!.score < hits[0]!.score);
 });
 
 test('vector eligibility guards exclude stale chunks, their legacy scalars, disabled threads and other owners before exact parent ranking', async () => {
@@ -213,7 +229,7 @@ test('numbered migration applies over an existing 001 schema, retains its digest
     assert.equal('projectIds' in (await pool.query(`SELECT principal FROM ${quoted}.tokens`)).rows[0].principal, false);
     assert.deepEqual((await pool.query(`SELECT consumer,sequence::int AS sequence FROM ${quoted}.cursors`)).rows, [{ consumer: 'desktop', sequence: 4 }], 'A consumer keeps the earliest position it held, so nothing is skipped');
     const rows = (await pool.query(`SELECT version,digest FROM ${quoted}.migrations ORDER BY version`)).rows;
-    assert.deepEqual(rows.map(row=>row.version),[1,2,3,4]); assert.equal(rows[0].digest, digest);
+    assert.deepEqual(rows.map(row=>row.version),[1,2,3,4,5]); assert.equal(rows[0].digest, digest);
     await pool.query(`UPDATE ${quoted}.migrations SET digest='drift' WHERE version=2`);
     await assert.rejects(migrate(pool, { schema: upgrade }), /Migration 2 checksum differs/);
   } finally { await pool.query(`DROP SCHEMA IF EXISTS ${quoted} CASCADE`); }

@@ -93,6 +93,8 @@ test('evidence written in the project era is still found and shown without its p
 });
 
 test('migrating again changes nothing', async () => {
+  const count = async () => Number((await one<{ n: string }>(`SELECT count(*) AS n FROM ${q}.migrations`)).n);
+  const before = await count();
   await migrate(pool, { schema });
-  assert.equal(Number((await one<{ n: string }>(`SELECT count(*) AS n FROM ${q}.migrations`)).n), 4);
+  assert.equal(await count(), before);
 });
