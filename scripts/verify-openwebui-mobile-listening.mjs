@@ -40,6 +40,7 @@ const layout = () => page.evaluate(() => {
     bodyScrollLocked: getComputedStyle(document.body).overflow === 'hidden',
     horizontalOverflow: document.documentElement.scrollWidth > innerWidth + 1,
     captures: window.__captures,
+    controlsDrawerOpen: [...document.querySelectorAll('.modal')].some(m => /Advanced Params|Valves/.test(m.textContent)),
   };
 });
 const fail = (message, data) => { throw new Error(`${message}: ${JSON.stringify(data)}`); };
@@ -59,6 +60,7 @@ try {
   if (text.panelHeight > text.innerHeight * 0.6) fail('The listening panel fills most of the phone screen', text);
   if (text.bodyScrollLocked) fail('The page is scroll-locked while listening in text mode', text);
   if (text.horizontalOverflow) fail('Horizontal overflow in text mode', text);
+  if (text.controlsDrawerOpen) fail('The Controls drawer is open while listening', text);
 
   // Switching output mode is output-only: the same capture keeps running, no new microphone request.
   await mode('Phone call').last().check();
@@ -77,8 +79,9 @@ try {
 
   await stop().click();
   await page.waitForTimeout(400);
-  report.closed = await page.evaluate(() => !document.body.textContent.includes('Stop listening'));
-  if (!report.closed) fail('Stop listening did not close the panel', report);
+  const after = await layout();
+  report.closed = !(await page.evaluate(() => document.body.textContent.includes('Stop listening'))) && !after.controlsDrawerOpen && !after.bodyScrollLocked;
+  if (!report.closed) fail('Stop listening left a panel or the Controls drawer open', after);
   report.ok = true;
 } catch (e) { report.failure = e.message; process.exitCode = 1; }
 finally {
