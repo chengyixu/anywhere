@@ -364,6 +364,296 @@ diff --git a/src/lib/components/chat/MessageInput.svelte b/src/lib/components/ch
 -			0 0 20px 4px rgb(255 255 255 / 0.25);
 -	}
 -</style>
+diff --git a/src/lib/components/chat/ChatControls.svelte b/src/lib/components/chat/ChatControls.svelte
+--- a/src/lib/components/chat/ChatControls.svelte
++++ b/src/lib/components/chat/ChatControls.svelte
+@@ -22,6 +22,7 @@
+ 
+ 	import Controls from './Controls/Controls.svelte';
+ 	import CallPanel from './MessageInput/CallPanel.svelte';
++	import { voiceMode } from '$lib/stores/voiceMode';
+ 	import Drawer from '../common/Drawer.svelte';
+ 	import MobileSwipePanel from '../common/MobileSwipePanel.svelte';
+ 	import ResizableSidePanel from '../common/ResizableSidePanel.svelte';
+@@ -207,142 +208,151 @@
+ 
+ 	// Helper: is a "special" full-screen panel active?
+ 	$: specialPanel = $showCallOverlay || $showArtifacts || $showEmbeds;
++
++	// "I speak → text" has no spoken reply, so on a phone it only needs a dock under the visible chat.
++	$: listeningDock = $voiceMode === 'text' && callMode === 'current';
+ </script>
+ 
+ <svelte:window bind:innerWidth={viewportWidth} />
+ 
+ {#if !largeScreen}
+-	<MobileSwipePanel
+-		open={$showControls}
+-		enabled={$mobile}
+-		side="right"
+-		blocked={$showSidebar || (!showControlsTab && !showFilesTab && !showOverviewTab)}
+-		startTarget="#chat-container"
+-		width={viewportWidth}
+-		onOpenChange={(open) => showControls.set(open)}
+-		let:visible
+-		let:panelStyle
+-		let:backdropStyle
+-	>
+-		{#if visible}
+-			<Drawer
+-				show={true}
+-				onClose={() => showControls.set(false)}
+-				onRequestClose={() => showControls.set(false)}
+-				panelStyle={$mobile ? panelStyle : ''}
+-				backdropStyle={$mobile ? backdropStyle : ''}
+-				swipeSide={$mobile ? 'right' : undefined}
+-				className="min-h-[100dvh] !bg-white dark:!bg-gray-850"
+-			>
+-				<div class="h-[100dvh] flex flex-col">
+-					{#if $showCallOverlay}
+-						<div
+-							class="h-full max-h-[100dvh] bg-white text-gray-700 dark:bg-black dark:text-gray-300 flex justify-center"
+-						>
+-							<CallPanel
+-								{bridge}
+-								bind:callMode
+-								bind:files
+-								{submitPrompt}
+-								{stopResponse}
+-								{modelId}
+-								{chatId}
+-								{eventTarget}
+-								on:close={() => showControls.set(false)}
+-							/>
+-						</div>
+-					{:else if $showEmbeds}
+-						<Embeds />
+-					{:else if $showArtifacts}
+-						<Artifacts {history} />
+-					{:else}
+-						<!-- Controls + Files tabs -->
+-						<div class="flex flex-col h-full min-h-0">
+-							<!-- Tab bar -->
+-							<div class="flex items-center justify-between px-2 pt-2 pb-2 shrink-0">
+-								<div class="flex gap-1 min-w-0 overflow-x-auto scrollbar-hidden">
+-									{#if showControlsTab}
+-										<button
+-											class="px-2.5 py-0.5 text-sm rounded-lg transition whitespace-nowrap {activeTab ===
+-											'controls'
+-												? 'bg-gray-100/40 dark:bg-gray-800/25 font-normal text-gray-700 dark:text-gray-200'
+-												: 'text-gray-500 dark:text-gray-400 hover:bg-gray-100/30 dark:hover:bg-gray-800/20 hover:text-gray-600 dark:hover:text-gray-300'}"
+-											on:click={() => (activeTab = 'controls')}
++	{#if $showCallOverlay}
++		<!-- One instance for both modes, so switching output mode never restarts capture. -->
++		<div
++			class="fixed z-999 flex justify-center text-gray-700 dark:text-gray-300 {listeningDock
++				? 'inset-x-0 bottom-0 max-h-[45dvh] overflow-y-auto rounded-t-2xl border-t border-gray-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl dark:border-gray-800 dark:bg-gray-900'
++				: 'inset-0 h-[100dvh] bg-white dark:bg-black'}"
++		>
++			<CallPanel
++				{bridge}
++				bind:callMode
++				bind:files
++				{submitPrompt}
++				{stopResponse}
++				{modelId}
++				{chatId}
++				{eventTarget}
++				compact={listeningDock}
++				on:close={() => showControls.set(false)}
++			/>
++		</div>
++	{:else}
++		<MobileSwipePanel
++			open={$showControls}
++			enabled={$mobile}
++			side="right"
++			blocked={$showSidebar || (!showControlsTab && !showFilesTab && !showOverviewTab)}
++			startTarget="#chat-container"
++			width={viewportWidth}
++			onOpenChange={(open) => showControls.set(open)}
++			let:visible
++			let:panelStyle
++			let:backdropStyle
++		>
++			{#if visible}
++				<Drawer
++					show={true}
++					onClose={() => showControls.set(false)}
++					onRequestClose={() => showControls.set(false)}
++					panelStyle={$mobile ? panelStyle : ''}
++					backdropStyle={$mobile ? backdropStyle : ''}
++					swipeSide={$mobile ? 'right' : undefined}
++					className="min-h-[100dvh] !bg-white dark:!bg-gray-850"
++				>
++					<div class="h-[100dvh] flex flex-col">
++						{#if $showEmbeds}
++							<Embeds />
++						{:else if $showArtifacts}
++							<Artifacts {history} />
++						{:else}
++							<!-- Controls + Files tabs -->
++							<div class="flex flex-col h-full min-h-0">
++								<!-- Tab bar -->
++								<div class="flex items-center justify-between px-2 pt-2 pb-2 shrink-0">
++									<div class="flex gap-1 min-w-0 overflow-x-auto scrollbar-hidden">
++										{#if showControlsTab}
++											<button
++												class="px-2.5 py-0.5 text-sm rounded-lg transition whitespace-nowrap {activeTab ===
++												'controls'
++													? 'bg-gray-100/40 dark:bg-gray-800/25 font-normal text-gray-700 dark:text-gray-200'
++													: 'text-gray-500 dark:text-gray-400 hover:bg-gray-100/30 dark:hover:bg-gray-800/20 hover:text-gray-600 dark:hover:text-gray-300'}"
++												on:click={() => (activeTab = 'controls')}
++											>
++												{$i18n.t('Controls')}
++											</button>
++										{/if}
++										{#if showFilesTab}
++											<button
++												class="px-2.5 py-0.5 text-sm rounded-lg transition whitespace-nowrap {activeTab ===
++												'files'
++													? 'bg-gray-100/40 dark:bg-gray-800/25 font-normal text-gray-700 dark:text-gray-200'
++													: 'text-gray-500 dark:text-gray-400 hover:bg-gray-100/30 dark:hover:bg-gray-800/20 hover:text-gray-600 dark:hover:text-gray-300'}"
++												on:click={() => (activeTab = 'files')}
++											>
++												{$i18n.t('Files')}
++											</button>
++										{/if}
++										{#if showOverviewTab}
++											<button
++												class="px-2.5 py-0.5 text-sm rounded-lg transition whitespace-nowrap {activeTab ===
++												'overview'
++													? 'bg-gray-100/40 dark:bg-gray-800/25 font-normal text-gray-700 dark:text-gray-200'
++													: 'text-gray-500 dark:text-gray-400 hover:bg-gray-100/30 dark:hover:bg-gray-800/20 hover:text-gray-600 dark:hover:text-gray-300'}"
++												on:click={() => (activeTab = 'overview')}
++											>
++												{$i18n.t('Overview')}
++											</button>
++										{/if}
++									</div>
++									<button
++										class="p-1 rounded-lg text-gray-500 dark:text-gray-400"
++										on:click={() => showControls.set(false)}
++										aria-label={$i18n.t('Close')}
++									>
++										<svg
++											xmlns="http://www.w3.org/2000/svg"
++											viewBox="0 0 24 24"
++											fill="none"
++											stroke="currentColor"
++											stroke-width="1.5"
++											class="size-4"
+ 										>
+-											{$i18n.t('Controls')}
+-										</button>
+-									{/if}
+-									{#if showFilesTab}
+-										<button
+-											class="px-2.5 py-0.5 text-sm rounded-lg transition whitespace-nowrap {activeTab ===
+-											'files'
+-												? 'bg-gray-100/40 dark:bg-gray-800/25 font-normal text-gray-700 dark:text-gray-200'
+-												: 'text-gray-500 dark:text-gray-400 hover:bg-gray-100/30 dark:hover:bg-gray-800/20 hover:text-gray-600 dark:hover:text-gray-300'}"
+-											on:click={() => (activeTab = 'files')}
+-										>
+-											{$i18n.t('Files')}
+-										</button>
+-									{/if}
+-									{#if showOverviewTab}
+-										<button
+-											class="px-2.5 py-0.5 text-sm rounded-lg transition whitespace-nowrap {activeTab ===
+-											'overview'
+-												? 'bg-gray-100/40 dark:bg-gray-800/25 font-normal text-gray-700 dark:text-gray-200'
+-												: 'text-gray-500 dark:text-gray-400 hover:bg-gray-100/30 dark:hover:bg-gray-800/20 hover:text-gray-600 dark:hover:text-gray-300'}"
+-											on:click={() => (activeTab = 'overview')}
+-										>
+-											{$i18n.t('Overview')}
+-										</button>
++											<path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
++										</svg>
++									</button>
++								</div>
++
++								<div
++									class="flex-1 min-h-0 {activeTab === 'overview'
++										? 'h-full'
++										: activeTab === 'controls'
++											? 'overflow-y-auto px-3 pt-1'
++											: ''}"
++								>
++									{#if activeTab === 'overview'}
++										<Overview
++											{history}
++											{chatUser}
++											onNodeClick={(e) => {
++												const node = e.node;
++												showMessage(node.data.message, true);
++											}}
++										/>
++									{:else if activeTab === 'files' && terminalFilesAvailable && $selectedTerminalId}
++										<FileNav {onAskFile} {chatId} bind:terminalContext />
++									{:else if activeTab === 'files' && codeInterpreterEnabled}
++										<PyodideFileNav />
++									{:else}
++										<Controls embed={true} {models} bind:chatFiles bind:params {onParamChange} />
+ 									{/if}
+ 								</div>
+-								<button
+-									class="p-1 rounded-lg text-gray-500 dark:text-gray-400"
+-									on:click={() => showControls.set(false)}
+-									aria-label={$i18n.t('Close')}
+-								>
+-									<svg
+-										xmlns="http://www.w3.org/2000/svg"
+-										viewBox="0 0 24 24"
+-										fill="none"
+-										stroke="currentColor"
+-										stroke-width="1.5"
+-										class="size-4"
+-									>
+-										<path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
+-									</svg>
+-								</button>
+ 							</div>
+-
+-							<div
+-								class="flex-1 min-h-0 {activeTab === 'overview'
+-									? 'h-full'
+-									: activeTab === 'controls'
+-										? 'overflow-y-auto px-3 pt-1'
+-										: ''}"
+-							>
+-								{#if activeTab === 'overview'}
+-									<Overview
+-										{history}
+-										{chatUser}
+-										onNodeClick={(e) => {
+-											const node = e.node;
+-											showMessage(node.data.message, true);
+-										}}
+-									/>
+-								{:else if activeTab === 'files' && terminalFilesAvailable && $selectedTerminalId}
+-									<FileNav {onAskFile} {chatId} bind:terminalContext />
+-								{:else if activeTab === 'files' && codeInterpreterEnabled}
+-									<PyodideFileNav />
+-								{:else}
+-									<Controls embed={true} {models} bind:chatFiles bind:params {onParamChange} />
+-								{/if}
+-							</div>
+-						</div>
+-					{/if}
+-				</div>
+-			</Drawer>
+-		{/if}
+-	</MobileSwipePanel>
++						{/if}
++					</div>
++				</Drawer>
++			{/if}
++		</MobileSwipePanel>
++	{/if}
+ {:else}
+ 	<ResizableSidePanel
+ 		open={$showControls}
 diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/components/chat/MessageInput/CallOverlay.svelte
 --- a/src/lib/components/chat/MessageInput/CallOverlay.svelte
 +++ b/src/lib/components/chat/MessageInput/CallOverlay.svelte
@@ -375,7 +665,15 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  	import { onMount, tick, getContext, onDestroy, createEventDispatcher } from 'svelte';
  
  	const dispatch = createEventDispatcher();
-@@ -44,6 +46,7 @@
+@@ -22,6 +24,7 @@
+ 	const i18n: any = getContext('i18n');
+ 
+ 	export let eventTarget: EventTarget;
++	export let compact = false;
+ 	export let submitPrompt: Function;
+ 	export let stopResponse: Function;
+ 	export let files;
+@@ -44,6 +47,7 @@
  	let chatStreaming = false;
  	let rmsLevel = 0;
  	let hasStartedSpeaking = false;
@@ -383,7 +681,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  	let mediaRecorder;
  	let audioStream = null;
  	let audioContext: AudioContext | undefined;
-@@ -263,7 +266,7 @@
+@@ -263,7 +267,7 @@
  			return null;
  		});
  
@@ -392,7 +690,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  			console.log(res.text);
  
  			if (res.text !== '') {
-@@ -284,11 +287,13 @@
+@@ -284,11 +288,13 @@
  			audioChunks = [];
  			mediaRecorder = false;
  
@@ -410,7 +708,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  				loading = true;
  				emoji = null;
  
-@@ -304,9 +309,10 @@
+@@ -304,9 +310,10 @@
  				}
  
  				const audioBlob = new Blob(_audioChunks, { type: 'audio/wav' });
@@ -424,7 +722,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  				loading = false;
  			}
  		} else {
-@@ -333,8 +339,10 @@
+@@ -333,8 +340,10 @@
  				});
  			}
  
@@ -437,7 +735,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  			}
  
  			mediaRecorder = new MediaRecorder(audioStream);
-@@ -450,7 +458,7 @@
+@@ -450,7 +459,7 @@
  
  					if (!hasStartedSpeaking) {
  						hasStartedSpeaking = true;
@@ -446,7 +744,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  					}
  
  					lastSoundTime = Date.now();
-@@ -497,7 +505,8 @@
+@@ -497,7 +506,8 @@
  	};
  
  	const speakSpeechSynthesisHandler = (content) => {
@@ -456,7 +754,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  		const signal = audioAbortController.signal;
  		return new Promise<void>((resolve) => {
  			let utterance: SpeechSynthesisUtterance | null = null;
-@@ -511,14 +520,16 @@
+@@ -511,14 +521,16 @@
  				resolve();
  			};
  			const getVoicesLoop = setInterval(() => {
@@ -474,7 +772,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  				utterance.onstart = utterance.onresume = () => {
  					if (currentUtterance === utterance && !signal.aborted) avatarSpeaking = true;
  				};
-@@ -534,7 +545,7 @@
+@@ -534,7 +546,7 @@
  	};
  
  	const playAudio = (audio: HTMLAudioElement) => {
@@ -483,7 +781,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  			return new Promise((resolve) => {
  				const audioElement = callAudioElement;
  				if (!audioElement) {
-@@ -610,9 +621,25 @@
+@@ -610,9 +622,25 @@
  	// Audio cache map where key is the content and value is the Audio object.
  	const audioCache = new Map();
  	const emojiCache = new Map();
@@ -509,7 +807,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  
  		if (!audioCache.has(content) && !failedMessages[id]) {
  			try {
-@@ -629,6 +656,7 @@
+@@ -629,6 +657,7 @@
  					}
  				}
  
@@ -517,7 +815,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  				if ($settings.audio?.tts?.engine === 'browser-kokoro') {
  					const url = await $TTSWorker
  						.generate({
-@@ -640,8 +668,10 @@
+@@ -640,8 +669,10 @@
  							toast.error(`${error}`);
  						});
  
@@ -529,7 +827,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  					}
  				} else if ($config.audio.tts.engine !== '') {
  					const res = await synthesizeOpenAISpeech(localStorage.token, getVoiceId(), content).catch(
-@@ -657,6 +687,7 @@
+@@ -657,6 +688,7 @@
  
  					if (res) {
  						const blob = await res.blob();
@@ -537,7 +835,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  						const blobUrl = URL.createObjectURL(blob);
  						audioCache.set(content, new Audio(blobUrl));
  					}
-@@ -678,7 +709,7 @@
+@@ -678,7 +710,7 @@
  	let messages = {};
  
  	const monitorAndPlayAudio = async (id, signal) => {
@@ -546,7 +844,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  			if (messages[id] && messages[id].length > 0) {
  				// Retrieve the next content string from the queue
  				const content = messages[id].shift(); // Dequeues the content for playing
-@@ -739,12 +770,12 @@
+@@ -739,12 +771,12 @@
  
  			void stopAllAudio(false);
  			currentMessageId = id;
@@ -562,7 +860,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  		}
  	};
  
-@@ -755,7 +786,7 @@
+@@ -755,7 +787,7 @@
  		// "content" here is a sentence from the assistant,
  		// there will be many sentences for the same "id"
  
@@ -571,7 +869,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  			console.log(`Received chat event for message ID ${id}: ${content}`);
  
  			try {
-@@ -777,8 +808,8 @@
+@@ -777,8 +809,8 @@
  	const chatFinishHandler = async (e) => {
  		const { id, content } = e.detail;
  		// "content" here is the entire message from the assistant
@@ -581,7 +879,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  		chatStreaming = false;
  	};
  
-@@ -855,7 +886,8 @@
+@@ -855,7 +887,8 @@
  			}
  		}
  
@@ -591,7 +889,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  
  		eventTarget.addEventListener('chat:start', chatStartHandler);
  		eventTarget.addEventListener('chat', chatEventHandler);
-@@ -890,6 +922,9 @@
+@@ -890,6 +923,9 @@
  			return;
  		}
  		destroyed = true;
@@ -601,15 +899,42 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  		resetAvatarPlayback();
  		playbackSource?.disconnect();
  		playbackAnalyser?.disconnect();
-@@ -917,6 +952,7 @@
+@@ -916,8 +952,11 @@
+ {#if $showCallOverlay}
  	<!-- A media element can only have one Web Audio source, even after its context closes. -->
  	<audio bind:this={callAudioElement} class="hidden"></audio>
- 	<div class="max-w-lg w-full h-full max-h-[100dvh] flex flex-col justify-between p-3 md:p-6">
+-	<div class="max-w-lg w-full h-full max-h-[100dvh] flex flex-col justify-between p-3 md:p-6">
+-		{#if camera}
++	<div
++		class="max-w-lg w-full flex flex-col p-3 md:p-6 {compact ? '' : 'h-full max-h-[100dvh] justify-between'}"
++	>
 +		<VoiceModeSelector name="voice-mode-overlay" />
- 		{#if camera}
++		{#if camera || compact}
  			<button
  				type="button"
-@@ -1301,11 +1337,12 @@
+ 				class="flex justify-center items-center w-full h-20 min-h-20"
+@@ -993,7 +1032,10 @@
+ 			</button>
+ 		{/if}
+ 
+-		<div class="flex justify-center items-center flex-1 h-full w-full max-h-full">
++		<div
++			class="flex justify-center items-center flex-1 h-full w-full max-h-full"
++			class:hidden={compact}
++		>
+ 			{#if !camera}
+ 				<button
+ 					type="button"
+@@ -1197,7 +1239,7 @@
+ 							</svg>
+ 						</button>
+ 					</VideoInputMenu>
+-				{:else if !bridge}
++				{:else if !bridge && !compact}
+ 					<Tooltip content={$i18n.t('Camera')}>
+ 						<button
+ 							aria-label={$i18n.t('Camera')}
+@@ -1301,11 +1343,12 @@
  				{/if}
  
  				<button
@@ -624,7 +949,7 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  							await stopAudioStream();
  							await stopVideoStream();
  						}
-@@ -1315,11 +1352,12 @@
+@@ -1315,11 +1358,12 @@
  					}}
  					type="button"
  				>
@@ -638,6 +963,25 @@ diff --git a/src/lib/components/chat/MessageInput/CallOverlay.svelte b/src/lib/c
  					>
  						<path
  							d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z"
+diff --git a/src/lib/components/chat/MessageInput/CallPanel.svelte b/src/lib/components/chat/MessageInput/CallPanel.svelte
+--- a/src/lib/components/chat/MessageInput/CallPanel.svelte
++++ b/src/lib/components/chat/MessageInput/CallPanel.svelte
+@@ -9,6 +9,7 @@
+ 	const i18n = getContext<any>('i18n');
+ 	export let bridge: RealtimeCall;
+ 	export let callMode = 'current';
++	export let compact = false;
+ 	export let files: any[];
+ 	export let submitPrompt: Function;
+ 	export let stopResponse: Function;
+@@ -58,6 +59,7 @@
+ 			{modelId}
+ 			{chatId}
+ 			{eventTarget}
++			{compact}
+ 			on:close
+ 		/>
+ 	{/if}
 diff --git a/src/lib/components/chat/MessageInput/VoiceModeSelector.svelte b/src/lib/components/chat/MessageInput/VoiceModeSelector.svelte
 new file mode 100644
 --- /dev/null

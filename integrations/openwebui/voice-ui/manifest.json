@@ -4,13 +4,21 @@
       "after_sha256": "fed00579835b199e55c75ed870fd59601cd6e707342a94fbc3023e127d3c7b96",
       "before_sha256": "73b1415b61feefad25a88588045bffe9adcecd25f4d2d14cfc618a1d4ae5ef92"
     },
+    "src/lib/components/chat/ChatControls.svelte": {
+      "after_sha256": "0811b163f116409a52d6e10b5e816d98486b481b60516348a3bef00741903538",
+      "before_sha256": "4186d12a8f24946e7c44b07adf25f0c47ced9ccc638edb67070ddbe65fbd0d0a"
+    },
     "src/lib/components/chat/MessageInput.svelte": {
       "after_sha256": "8c0f5205b5d22d3f62b88f6d35633796fb00530636e5bcaf14152bf2e0eec16a",
       "before_sha256": "f72874b3b2ed8410f7e92e7157b2c993a9e6fe94f4abeacd78b481bc869dab72"
     },
     "src/lib/components/chat/MessageInput/CallOverlay.svelte": {
-      "after_sha256": "02240c2c87dfafaa436d787fb35ead261c9c5d7bc34232e74301da18c1f151d0",
+      "after_sha256": "dd6baca5de6a08c044f129ad822e88e2414c33bee6c8565d38b5aaa9e7f1854a",
       "before_sha256": "a751b1a95abca869b3aa02065d782293b6313a822e4b877ac5b1538677b725e0"
+    },
+    "src/lib/components/chat/MessageInput/CallPanel.svelte": {
+      "after_sha256": "4745190ec1d407ca5b5644c4a996ea4702dc2577e28269908ae3a4c2f3c52235",
+      "before_sha256": "0d05a1d99577df1b794be07c642b83f757aade21dbf7bdb2218fecde6e1a51a0"
     },
     "src/lib/components/chat/MessageInput/VoiceModeSelector.svelte": {
       "after_sha256": "a588951a130cc9d40cd5498943940ec54e0fa2b3ea7b2d8baeb86caa0dd08515",
@@ -21,7 +29,7 @@
       "before_sha256": null
     }
   },
-  "patch_sha256": "9959aba307501a145c3953d2791f55b7a90f461fcc0d9ad707932a882c8f3107",
+  "patch_sha256": "f095100e0b880f4134beb40ec0ba8880a5e067bfba79431bd7cac41376d9b2cb",
   "upstream_archive_sha256": "8e96883f640f9a072191344a87e67eff4ea5de9e8fd12c9befe28584c2c98e12",
   "upstream_commit": "33c1978d5bad52a31df75ea55143025dfad18d16",
   "upstream_version": "0.12.4"

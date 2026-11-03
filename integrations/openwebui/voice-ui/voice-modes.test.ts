@@ -95,7 +95,7 @@ describe('native voice output contract', () => {
 		expect(chooseSpeechVoice([english], 'Samantha', '你好')).toEqual({ lang: 'zh-CN' });
 		expect(chooseSpeechVoice([], undefined, '안녕하세요')).toEqual({ lang: 'ko-KR' });
 	});
-	it.each(['Chat.svelte', 'MessageInput.svelte', 'MessageInput/CallOverlay.svelte'])('compiles native integration %s', (file) => {
+	it.each(['Chat.svelte', 'ChatControls.svelte', 'MessageInput.svelte', 'MessageInput/CallOverlay.svelte', 'MessageInput/CallPanel.svelte'])('compiles native integration %s', (file) => {
 		const filename = resolve(source, 'src/lib/components/chat', file);
 		expect(() => compile(readFileSync(filename, 'utf8'), { filename, generate: 'client' })).not.toThrow();
 	});

@@ -13,7 +13,9 @@ FILES = (
     'src/lib/stores/voiceMode.ts',
     'src/lib/components/chat/Chat.svelte',
     'src/lib/components/chat/MessageInput.svelte',
+    'src/lib/components/chat/ChatControls.svelte',
     'src/lib/components/chat/MessageInput/CallOverlay.svelte',
+    'src/lib/components/chat/MessageInput/CallPanel.svelte',
     'src/lib/components/chat/MessageInput/VoiceModeSelector.svelte',
 )
 HERE = Path(__file__).resolve().parent

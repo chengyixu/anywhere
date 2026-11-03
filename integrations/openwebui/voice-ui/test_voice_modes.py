@@ -15,8 +15,8 @@ class ReviewedPatchContract(unittest.TestCase):
         self.assertEqual(manifest['upstream_version'], '0.12.4')
         self.assertEqual(manifest['upstream_commit'], '33c1978d5bad52a31df75ea55143025dfad18d16')
         self.assertEqual(hashlib.sha256(patch).hexdigest(), manifest['patch_sha256'])
-        self.assertEqual(len(manifest['files']), 5)
-        self.assertEqual(patch.count(b'diff --git '), 5)
+        self.assertEqual(len(manifest['files']), 7)
+        self.assertEqual(patch.count(b'diff --git '), 7)
 
 @unittest.skipUnless(SOURCE, 'OPENWEBUI_SOURCE is required for the explicit native-source gate')
 class NativeVoiceContract(unittest.TestCase):
@@ -39,6 +39,26 @@ class NativeVoiceContract(unittest.TestCase):
         self.assertNotIn('$settings.responseAutoPlayback &&', chat)
         self.assertIn("$voiceMode !== 'call'", chat)
         self.assertIn("($showCallOverlay && $voiceMode === 'text')", chat)
+
+    def test_phone_listening_in_text_mode_keeps_the_chat_visible(self):
+        controls = (SOURCE / 'src/lib/components/chat/ChatControls.svelte').read_text()
+        mobile = controls[controls.index('{#if !largeScreen}'):controls.index('<ResizableSidePanel')]
+        drawer = mobile[mobile.index('<Drawer'):mobile.index('</Drawer>')]
+        self.assertNotIn('<CallPanel', drawer, 'a modal drawer covers the whole phone screen')
+        self.assertEqual(mobile.count('<CallPanel'), 1, 'one instance keeps capture running across mode switches')
+        self.assertLess(mobile.index('<CallPanel'), mobile.index('<MobileSwipePanel'))
+        self.assertIn("$: listeningDock = $voiceMode === 'text'", controls)
+        self.assertRegex(mobile, r'max-h-\[\d+dvh\]', 'the text-mode dock must have a bounded height')
+        self.assertIn('compact={listeningDock}', mobile)
+
+    def test_compact_overlay_hides_only_the_large_avatar_region(self):
+        panel = (SOURCE / 'src/lib/components/chat/MessageInput/CallPanel.svelte').read_text()
+        overlay = (SOURCE / 'src/lib/components/chat/MessageInput/CallOverlay.svelte').read_text()
+        self.assertIn('export let compact = false;', panel)
+        self.assertIn('export let compact = false;', overlay)
+        self.assertIn('{compact}', panel)
+        self.assertEqual(overlay.count('new MediaRecorder('), 1)
+        self.assertIn('class:hidden={compact}', overlay, 'the video element must stay mounted')
 
 if __name__ == '__main__':
     unittest.main()
