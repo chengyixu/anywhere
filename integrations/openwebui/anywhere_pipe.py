@@ -1,7 +1,7 @@
 """
 title: Anywhere
 description: Private owner Discuss and Work through the canonical Anywhere API.
-version: 1.0.0
+version: 1.1.0
 """
 import asyncio
 import fcntl
@@ -10,6 +10,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import stat
 from urllib.parse import quote, urlencode, urlsplit
@@ -33,6 +34,14 @@ def private_json(path):
 
 def identifier(value):
     return isinstance(value, str) and 0 < len(value) <= 256 and not any(ord(c) < 32 for c in value)
+
+
+# Browsers often send an empty or generic type for these; the contract enum stays the authority.
+EXTENSION_TYPES = {'.md': 'text/markdown', '.markdown': 'text/markdown', '.txt': 'text/plain', '.json': 'application/json',
+                   '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+                   '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.ogg': 'audio/ogg'}
+# Memory bound for one Function-side read; the core still applies its own upload policy.
+READ_LIMIT = 10 * 1024 * 1024
 
 
 def digest(value):
@@ -63,7 +72,7 @@ class Config:
                 raise ValueError('deadline')
             schemas = json.loads(Path(self.schemas_path).read_text())
             self.validators = {}
-            for name in ('Principal', 'ResourceInput', 'Resource', 'RunInput', 'Run'):
+            for name in ('Principal', 'ResourceInput', 'Resource', 'RunInput', 'Run', 'AttachmentInput', 'Attachment'):
                 Draft7Validator.check_schema(schemas[name])
                 self.validators[name] = Draft7Validator(schemas[name], format_checker=FormatChecker())
             if not Path(self.data_dir).is_absolute():
@@ -101,8 +110,11 @@ class State:
                 PRAGMA journal_mode=WAL;
                 PRAGMA synchronous=FULL;
                 CREATE TABLE IF NOT EXISTS chats (key TEXT PRIMARY KEY, marker TEXT NOT NULL, reserved INTEGER NOT NULL DEFAULT 0, thread TEXT);
-                CREATE TABLE IF NOT EXISTS turns (chat TEXT NOT NULL, user TEXT NOT NULL, assistant TEXT NOT NULL, fingerprint TEXT NOT NULL, payload TEXT, run TEXT, state TEXT NOT NULL, result TEXT, PRIMARY KEY(chat,user), UNIQUE(chat,assistant));
+                CREATE TABLE IF NOT EXISTS turns (chat TEXT NOT NULL, user TEXT NOT NULL, assistant TEXT NOT NULL, fingerprint TEXT NOT NULL, payload TEXT, run TEXT, state TEXT NOT NULL, result TEXT, files TEXT, PRIMARY KEY(chat,user), UNIQUE(chat,assistant));
             ''')
+            # Turns stored before attachments were supported carry no files (they were refused).
+            if 'files' not in [row['name'] for row in self.db.execute('PRAGMA table_info(turns)')]:
+                self.db.execute('ALTER TABLE turns ADD COLUMN files TEXT')
             self.db.execute('INSERT OR IGNORE INTO chats(key,marker) VALUES (?,?)', (self.key, 'openwebui:' + self.key))
             self.db.commit()
         except BaseException:
@@ -137,9 +149,9 @@ class API:
     def __init__(self, config, session):
         self.config, self.session = config, session
 
-    async def request(self, method, path, payload=None, schema=None):
+    async def request(self, method, path, payload=None, schema=None, data=None, limit=8 * 1024 * 1024):
         try:
-            async with self.session.request(method, self.config.base_url + path, json=payload, allow_redirects=False) as response:
+            async with self.session.request(method, self.config.base_url + path, json=payload, data=data, allow_redirects=False) as response:
                 if 300 <= response.status < 400:
                     raise PipeError('REDIRECT_REFUSED')
                 if not 200 <= response.status < 300:
@@ -147,7 +159,7 @@ class API:
                 raw = bytearray()
                 async for chunk in response.content.iter_chunked(65536):
                     raw.extend(chunk)
-                    if len(raw) > 8 * 1024 * 1024:
+                    if len(raw) > limit:
                         raise PipeError('INVALID_RESPONSE')
                 try:
                     value = json.loads(raw)
@@ -165,9 +177,20 @@ class API:
 
     def run(self, value, payload, run_id=None):
         self.config.validate('Run', value)
-        if value['ownerId'] != self.config.owner_id or (run_id is not None and value['id'] != run_id) or any(value.get(k) != v for k, v in payload.items()) or value.get('targetId') is not None or value.get('attachmentIds'):
+        if value['ownerId'] != self.config.owner_id or (run_id is not None and value['id'] != run_id) or any(value.get(k) != v for k, v in payload.items()) or value.get('targetId') is not None or ('attachmentIds' not in payload and value.get('attachmentIds')):
             raise PipeError('INVALID_RESPONSE')
         return value
+
+    async def upload(self, thread, item):
+        # Raw UTF-8 filename: aiohttp's default percent-quoting would be stored verbatim by the core.
+        form = aiohttp.FormData(quote_fields=False)
+        form.add_field('threadId', thread)
+        form.add_field('file', item['bytes'], filename=item['name'], content_type=item['mimeType'])
+        # The response echoes the whole extracted text; JSON escaping can grow it up to sixfold.
+        value = await self.request('POST', '/api/attachments', schema='Attachment', data=form, limit=6 * READ_LIMIT + 65536)
+        if value['ownerId'] != self.config.owner_id or value['threadId'] != thread or any(value[k] != item[k] for k in ('name', 'mimeType', 'size', 'sha256')):
+            raise PipeError('INVALID_RESPONSE')
+        return value['id']
 
     async def find_thread(self, marker):
         values = await self.request('GET', '/api/resources?kind=thread')
@@ -234,17 +257,100 @@ class API:
             raise PipeError('STREAM_ERROR') from None
 
 
+class OpenWebUIFiles:
+    """Open WebUI's own file records, imported lazily so the module loads outside the server."""
+
+    async def record(self, file_id):
+        from open_webui.models.files import Files
+        value = await Files.get_file_by_id(file_id)
+        if value is None or not value.path:
+            return None
+        meta = value.meta or {}
+        return {'user_id': value.user_id, 'name': meta.get('name') or value.filename, 'content_type': meta.get('content_type'), 'path': value.path}
+
+    async def local(self, path):
+        from open_webui.storage.provider import Storage
+        return await asyncio.to_thread(Storage.get_file, path)
+
+
+FILE_BLOCK_OPEN, FILE_BLOCK_CLOSE = '<attached_files>\n', '\n</attached_files>\n\n'
+FILE_TAG = re.compile(r'<file type="file" id="([^"]+)"(?: [a-z_]+="[^"\n]*")*/>')
+
+
+def split_block(text, files):
+    """Remove Open WebUI's add_file_context block when it lists exactly this turn's files."""
+    if not isinstance(text, str) or not text.startswith(FILE_BLOCK_OPEN) or (end := text.find(FILE_BLOCK_CLOSE)) < 0:
+        return None
+    tags = [FILE_TAG.fullmatch(line) for line in text[len(FILE_BLOCK_OPEN):end].split('\n')]
+    if any(tag is None for tag in tags) or [tag.group(1) for tag in tags] != files:
+        return None
+    return text[end + len(FILE_BLOCK_CLOSE):]
+
+
+def replayed_turn(value, files):
+    """An earlier user turn as stored, before Open WebUI's add_file_context (0.12.4) prefixed it.
+    A turn stored with files must replay exactly their block: removing a file in place is an edit."""
+    if files and isinstance(value, list):
+        # Raster files make the replayed content [file block, raw text, image_url parts...].
+        if not value or not isinstance(value[0], dict) or value[0].get('type') != 'text' or split_block(value[0].get('text'), files) != '':
+            return None
+        value = value[1:]
+        texts = [p.get('text') for p in value if isinstance(p, dict) and p.get('type') == 'text']
+        if len(texts) != 1 or any(not isinstance(p, dict) or p.get('type') not in ('text', 'image_url') for p in value):
+            return None
+        value = texts[0]
+    elif files:
+        value = split_block(value, files)
+    return value.strip() if isinstance(value, str) else None
+
+
+def media_type(config, name, declared):
+    declared = (declared or '').split(';')[0].strip().lower()
+    for value in (declared, EXTENSION_TYPES.get(Path(name).suffix.lower())):
+        if value and config.validators['AttachmentInput'].is_valid({'threadId': 'pending', 'name': name, 'mimeType': value}):
+            return value
+    raise PipeError('ATTACHMENT_UNSUPPORTED')
+
+
 class Pipe:
     def __init__(self):
         self.type = 'manifold'
         self.name = 'Anywhere / '
+        self.files = OpenWebUIFiles()
+
+    async def read_files(self, config, user, file_ids):
+        items = []
+        for file_id in file_ids:
+            try:
+                record = await self.files.record(file_id)
+            except Exception:
+                raise PipeError('ATTACHMENT_UNAVAILABLE') from None
+            # The core decodes %22/%0A/%0D in multipart filenames, its formData drops a leading BOM,
+            # the raw header cannot carry '"' or controls (Python '$' passes a final newline), and
+            # the contract's maxLength counts UTF-16 code units, not code points.
+            name = record and record['name']
+            if (not record or record['user_id'] != user or not isinstance(name, str) or '"' in name or name.startswith('\ufeff')
+                    or re.search('[\x00-\x1f\x7f]|%(22|0a|0d)', name, re.I)
+                    or len(name.encode('utf-16-le')) // 2 > config.validators['AttachmentInput'].schema['properties']['name']['maxLength']):
+                raise PipeError('ATTACHMENT_UNSUPPORTED')
+            mime = media_type(config, record['name'], record['content_type'])
+            try:
+                path = await self.files.local(record['path'])
+                size = os.stat(path).st_size
+                data = await asyncio.to_thread(Path(path).read_bytes) if 0 < size <= READ_LIMIT else None
+            except Exception:
+                raise PipeError('ATTACHMENT_UNAVAILABLE') from None
+            if data is None or len(data) != size:
+                raise PipeError('ATTACHMENT_SIZE')
+            items.append({'name': record['name'], 'mimeType': mime, 'bytes': data, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
+        return items
 
     def pipes(self):
         return [{'id': 'discuss', 'name': 'Discuss'}, {'id': 'work', 'name': 'Work'}]
 
     async def pipe(self, body: dict, __user__: dict = None, __chat_id__: str = None,
                    __message_id__: str = None, __metadata__: dict = None,
-                   __task__: str = None, __event_emitter__=None, __files__=None):
+                   __task__: str = None, __event_emitter__=None):
         # Auxiliary tasks must not even load credentials or touch the state directory.
         if __task__ is not None:
             return ''
@@ -258,8 +364,14 @@ class Pipe:
             user_id = meta.get('user_message_id')
             if not all(identifier(x) for x in (__chat_id__, __message_id__, user_id)) or not isinstance(message, dict) or message.get('id') != user_id or message.get('role') != 'user' or 'parentId' not in message:
                 raise PipeError('IDENTITY_REQUIRED')
-            if meta.get('regeneration_message_id') or __files__ or message.get('files') or message.get('childrenIds', [__message_id__]) != [__message_id__]:
+            if meta.get('regeneration_message_id') or message.get('childrenIds', [__message_id__]) != [__message_id__]:
                 raise PipeError('NEW_CHAT_REQUIRED')
+            # Only this turn's own files. Open WebUI resends earlier chat files every turn,
+            # and Anywhere's thread session already holds what was attached before.
+            listed = message.get('files') or []
+            if not isinstance(listed, list) or any(not isinstance(f, dict) or f.get('type') != 'file' or not identifier(f.get('id')) for f in listed):
+                raise PipeError('ATTACHMENT_UNSUPPORTED')
+            file_ids = [f['id'] for f in listed]
             text = message.get('content')
             if not isinstance(text, str) or not text.strip() or len(text.strip()) > 100000:
                 raise PipeError('INVALID_INPUT')
@@ -268,7 +380,9 @@ class Pipe:
             if mode not in ('anywhere.discuss', 'anywhere.work'):
                 raise PipeError('INVALID_INPUT')
             mode = mode.split('.')[1]
-            fingerprint = digest([user_id, __message_id__, text, mode, message['parentId']])
+            if not config.validators['RunInput'].is_valid({'threadId': 'pending', 'input': text, 'mode': mode, 'requestId': 'pending', 'attachmentIds': file_ids}):
+                raise PipeError('ATTACHMENT_LIMIT')
+            fingerprint = digest([user_id, __message_id__, text, mode, message['parentId']] + ([file_ids] if file_ids else []))
             state = State(config, __chat_id__)
             turns = state.turns()
             previous = next((t for t in turns if t['user'] == user_id), None)
@@ -279,6 +393,9 @@ class Pipe:
                     return previous['result']
                 if turns[-1]['user'] != user_id and previous['state'] != 'completed':
                     raise PipeError('NEW_CHAT_REQUIRED')
+                if previous['payload'] is None:
+                    # Uploads are never repeated: a rejected or unknown attachment ends this chat.
+                    raise PipeError('ATTACHMENT_REJECTED_NEW_CHAT_REQUIRED' if previous['state'] == 'attachment_failed' else 'ATTACHMENT_UNKNOWN_NEW_CHAT_REQUIRED')
             else:
                 if turns and turns[-1]['state'] != 'completed':
                     raise PipeError('IN_PROGRESS_NEW_CHAT_REQUIRED')
@@ -293,9 +410,10 @@ class Pipe:
                 # When history is present, reject edits of earlier turns. The latest
                 # body message may be transformed by RAG and is deliberately ignored.
                 if len(users) > 1:
-                    past = [json.loads(t['payload'])['input'] for t in turns if t['payload']]
-                    if any(not isinstance(value, str) for value in users[:-1]) or [value.strip() for value in users[:-1]] != past:
+                    past = [t for t in turns if t['payload']]
+                    if len(users) - 1 != len(past) or any(replayed_turn(value, t['files'] and json.loads(t['files'])) != json.loads(t['payload'])['input'] for value, t in zip(users[:-1], past)):
                         raise PipeError('NEW_CHAT_REQUIRED')
+                files = await self.read_files(config, __user__['id'], file_ids)
             async def emit(value):
                 if __event_emitter__:
                     await __event_emitter__({'type': 'status', 'data': {'description': 'Anywhere: ' + value, 'done': value in ('completed', 'failed', 'cancelled', 'unknown')}})
@@ -327,10 +445,24 @@ class Pipe:
                             state.update_chat(thread=thread['id'])
                             chat = state.chat()
                         if not previous:
-                            payload = {'threadId': chat['thread'], 'input': text, 'mode': mode, 'requestId': 'openwebui-' + digest([state.key, user_id, __message_id__])}
-                            config.validate('RunInput', payload)
-                            state.db.execute('INSERT INTO turns(chat,user,assistant,fingerprint,payload,state) VALUES(?,?,?,?,?,?)', (state.key, user_id, __message_id__, fingerprint, json.dumps(payload), 'reserved'))
+                            draft = {'threadId': chat['thread'], 'input': text, 'mode': mode, 'requestId': 'openwebui-' + digest([state.key, user_id, __message_id__])}
+                            config.validate('RunInput', draft)
+                            state.db.execute('INSERT INTO turns(chat,user,assistant,fingerprint,payload,state,files) VALUES(?,?,?,?,?,?,?)', (state.key, user_id, __message_id__, fingerprint, None if files else json.dumps(draft), 'uploading' if files else 'reserved', json.dumps(file_ids) if files else None))
                             state.db.commit()
+                            if files:
+                                ids = []
+                                for item in files:
+                                    try:
+                                        ids.append(await api.upload(chat['thread'], item))
+                                    except PipeError as error:
+                                        # A 4xx is refused before the core keeps bytes; anything else may be committed.
+                                        rejected = str(error).startswith('HTTP_ERROR_4')
+                                        state.update_turn(user_id, state='attachment_failed' if rejected else 'attachment_unknown')
+                                        raise PipeError('ATTACHMENT_REJECTED_NEW_CHAT_REQUIRED' if rejected else 'ATTACHMENT_UNKNOWN_NEW_CHAT_REQUIRED') from None
+                                draft['attachmentIds'] = ids
+                                config.validate('RunInput', draft)
+                                state.update_turn(user_id, payload=json.dumps(draft), state='reserved')
+                            payload = draft
                             try:
                                 run = api.run(await api.request('POST', '/api/runs', payload, 'Run'), payload)
                             except PipeError as error:

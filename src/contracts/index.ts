@@ -55,7 +55,7 @@ export const ReindexResultSchema=z.object({queued:z.number().int().nonnegative()
 export const ContextPageSchema = z.object({ items: z.array(ContextItemSchema), cursor: z.number().int().nonnegative(), hasMore: z.boolean() });
 export const AttachmentIdsSchema=z.array(IdSchema).max(8);
 export const TelegramCredentialInputSchema=z.object({token:z.string().trim().min(10).max(256).regex(/^[0-9]+:[A-Za-z0-9_-]+$/)}).strict();
-export const AttachmentInputSchema = z.object({threadId:IdSchema,name:z.string().min(1).max(240).refine(v=>!/[\\/\\\\\x00-\x1f]/.test(v)&&v!=='.'&&v!=='..','A safe filename is required'),mimeType:z.enum(['text/plain','text/markdown','application/json','application/pdf','image/png','image/jpeg','audio/mpeg','audio/mp4','audio/wav','audio/ogg'])});
+export const AttachmentInputSchema = z.object({threadId:IdSchema,name:z.string().min(1).max(240).regex(/^(?!\.{1,2}$)[^\/\\\x00-\x1f\x7f]+$/,'A safe filename is required'),mimeType:z.enum(['text/plain','text/markdown','application/json','application/pdf','image/png','image/jpeg','audio/mpeg','audio/mp4','audio/wav','audio/ogg'])});
 export const AttachmentSchema = AttachmentInputSchema.extend({id:IdSchema,ownerId:IdSchema,size:z.number().int().nonnegative(),sha256:z.string(),createdAt:z.iso.datetime(),text:z.string().optional(),extraction:z.enum(['text','unsupported']),extractionInfo:z.object({method:z.enum(['utf8','pdf','ocr','speech']),truncated:z.boolean(),notice:z.string().optional()}).optional()});
 export const RunInputSchema = z.object({
   threadId: IdSchema, input: z.string().trim().min(1).max(100000),

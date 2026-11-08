@@ -1,9 +1,12 @@
 """Real Pipe logic, SQLite persistence and HTTP/SSE at a controlled network seam."""
 import asyncio
+import copy
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -28,6 +31,22 @@ def load_pipe():
     return module.Pipe()
 
 
+class FakeFiles:
+    """Open WebUI file records at the Function seam; bytes stay real files on disk."""
+
+    def __init__(self, records):
+        self.records = records
+
+    async def record(self, file_id):
+        value = self.records.get(file_id)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    async def local(self, path):
+        return path
+
+
 class PipeHTTPTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -44,7 +63,12 @@ class PipeHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.disconnected = asyncio.Event()
         self.release = asyncio.Event()
         self.events = []
-        app = web.Application()
+        self.attachments = []
+        self.upload_headers = []
+        self.upload_behavior = 'normal'
+        self.files = {}
+        # The core accepts 10 MiB uploads; aiohttp's own default request cap is 1 MiB.
+        app = web.Application(client_max_size=16 * 1024 * 1024)
         app.router.add_route('*', '/{path:.*}', self.route)
         self.runner = web.AppRunner(app, shutdown_timeout=0.1)
         await self.runner.setup()
@@ -74,7 +98,19 @@ class PipeHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.tmp.cleanup()
 
     def make_pipe(self):
-        return load_pipe()
+        pipe = load_pipe()
+        pipe.files = FakeFiles(self.files)
+        return pipe
+
+    def add_file(self, file_id, name, data, content_type='', user_id='web-user-one'):
+        path = self.root / ('upload-' + file_id)
+        path.write_bytes(data)
+        self.files[file_id] = {'user_id': user_id, 'name': name, 'content_type': content_type, 'path': str(path)}
+        return {'type': 'file', 'id': file_id, 'name': name, 'url': '/api/v1/files/' + file_id, 'status': 'uploaded'}
+
+    def with_files(self, args, *items):
+        args['__metadata__']['user_message']['files'] = list(items)
+        return args
 
     def args(self, text='first question', uid='user-message-1', aid='assistant-message-1', parent=None, mode='discuss'):
         message = {'id': uid, 'role': 'user', 'content': text, 'parentId': parent, 'childrenIds': [aid]}
@@ -98,7 +134,7 @@ class PipeHTTPTests(unittest.IsolatedAsyncioTestCase):
                     revision=1, createdAt=STAMP, updatedAt=STAMP)
 
     async def route(self, request):
-        payload = await request.json() if request.can_read_body else None
+        payload = await request.json() if request.can_read_body and request.content_type == 'application/json' else None
         self.requests.append((request.method, request.path_qs, payload, request.headers.get('Authorization')))
         if request.path == '/redirect-target':
             return web.json_response({'leaked': True})
@@ -119,6 +155,33 @@ class PipeHTTPTests(unittest.IsolatedAsyncioTestCase):
             if self.resource_behavior.startswith('drop'):
                 request.transport.close()
                 return web.Response()
+            return web.json_response(value, status=201)
+        if request.path == '/api/attachments' and request.method == 'POST':
+            # Parse the raw multipart bytes as the core's Web formData() sees them, without decoding helpers.
+            raw = await request.read()
+            boundary = request.headers['Content-Type'].split('boundary=')[1].strip('"').encode()
+            parts = {}
+            for part in raw.split(b'--' + boundary)[1:-1]:
+                head, body = part[2:-2].split(b'\r\n\r\n', 1)
+                fields = dict(line.split(b': ', 1) for line in head.split(b'\r\n'))
+                disposition = fields[b'Content-Disposition']
+                name = re.search(rb' name="([^"]*)"', disposition).group(1).decode()
+                filename = re.search(rb'filename="([^"]*)"', disposition)
+                parts[name] = (body, filename and filename.group(1).decode(), fields.get(b'Content-Type', b'').decode(), disposition)
+            self.upload_headers.append(parts['file'][3])
+            data, filename, mime = parts['file'][:3]
+            value = {'id': 'attachment-' + str(len(self.attachments) + 1), 'ownerId': 'owner-one', 'threadId': parts['threadId'][0].decode(),
+                     'name': filename, 'mimeType': mime, 'size': len(data),
+                     'sha256': hashlib.sha256(data).hexdigest(), 'createdAt': STAMP,
+                     **({'extraction': 'text', 'text': data.decode()} if mime.startswith('text/') else {'extraction': 'unsupported'})}
+            if self.upload_behavior == 'reject':
+                return web.json_response({'error': {'code': 'ATTACHMENT_SIZE', 'message': TOKEN}}, status=413)
+            self.attachments.append(value)
+            if self.upload_behavior == 'drop':
+                request.transport.close()
+                return web.Response()
+            if self.upload_behavior == 'wrong-sha':
+                value = dict(value, sha256='0' * 64)
             return web.json_response(value, status=201)
         if request.path == '/api/runs' and request.method == 'POST':
             if 'projectId' in payload:
@@ -266,6 +329,135 @@ class PipeHTTPTests(unittest.IsolatedAsyncioTestCase):
         changed = self.args('changed', mode='work')
         self.assertIn('REQUEST_CONFLICT', await self.make_pipe().pipe(**changed))
         self.assertEqual(len(self.mutations('/api/runs')), 1)
+
+    async def test_attached_file_uploads_once_into_the_thread_and_its_run_selects_it(self):
+        name = 'Everything about Interview 面试.md'
+        args = self.with_files(self.args('准备跟我mock 面试'), self.add_file('file-1', name, '# 面试\n'.encode()))
+        self.assertEqual(await self.make_pipe().pipe(**args), 'answer for 准备跟我mock 面试')
+        self.assertEqual([(a['name'], a['mimeType'], a['threadId']) for a in self.attachments], [(name, 'text/markdown', 'thread-1')])
+        # The filename crosses multipart as raw UTF-8: a percent-quoted name would be stored verbatim by the core.
+        self.assertIn(('filename="' + name + '"').encode(), self.upload_headers[0])
+        self.assertEqual(self.mutations('/api/runs')[0][2]['attachmentIds'], ['attachment-1'])
+        self.assertLess(self.requests.index(self.mutations('/api/attachments')[0]), self.requests.index(self.mutations('/api/runs')[0]))
+        # A duplicate delivery returns the durable answer without another upload or run.
+        self.assertEqual(await self.make_pipe().pipe(**args), 'answer for 准备跟我mock 面试')
+        # Later turns carry no files of their own and must not upload the earlier one again.
+        second = self.args('first mock question please', 'user-message-2', 'assistant-message-2', 'assistant-message-1')
+        # Open WebUI 0.12.4 add_file_context prefixes the earlier file-bearing turn in the replayed history.
+        block = '<attached_files>\n<file type="file" id="file-1" url="file-1" content_type="text/markdown" name="' + name + '"/>\n</attached_files>\n\n'
+        second['body']['messages'] = [{'role': 'system', 'content': 'do not forward'}, {'role': 'user', 'content': block + '准备跟我mock 面试'},
+                                      {'role': 'assistant', 'content': 'answer for 准备跟我mock 面试'}, {'role': 'user', 'content': 'mutated RAG prompt'}]
+        edited = {**second, 'body': copy.deepcopy(second['body'])}
+        edited['body']['messages'][1]['content'] = block + 'edited earlier turn'
+        self.assertIn('NEW_CHAT_REQUIRED', await self.make_pipe().pipe(**edited))
+        # Open WebUI's edit screen can remove an earlier turn's file in place; its block then disappears.
+        removed = {**second, 'body': copy.deepcopy(second['body'])}
+        removed['body']['messages'][1]['content'] = '准备跟我mock 面试'
+        self.assertIn('NEW_CHAT_REQUIRED', await self.make_pipe().pipe(**removed))
+        forged = {**second, 'body': copy.deepcopy(second['body'])}
+        forged['body']['messages'][1]['content'] = '<attached_files>\nanything I typed\n</attached_files>\n\n准备跟我mock 面试'
+        self.assertIn('NEW_CHAT_REQUIRED', await self.make_pipe().pipe(**forged))
+        swapped = {**second, 'body': copy.deepcopy(second['body'])}
+        swapped['body']['messages'][1]['content'] = block.replace('id="file-1"', 'id="file-2"') + '准备跟我mock 面试'
+        self.assertIn('NEW_CHAT_REQUIRED', await self.make_pipe().pipe(**swapped))
+        self.assertEqual(await self.make_pipe().pipe(**second), 'answer for first mock question please')
+        self.assertEqual(len(self.mutations('/api/attachments')), 1)
+        self.assertEqual(len(self.mutations('/api/runs')), 2)
+        self.assertNotIn('attachmentIds', self.mutations('/api/runs')[1][2])
+
+    async def test_existing_state_without_turn_files_gains_the_column(self):
+        (self.root / 'data').mkdir(mode=0o700)
+        with sqlite3.connect(self.root / 'data/mappings.sqlite3') as db:
+            db.execute('CREATE TABLE turns (chat TEXT NOT NULL, user TEXT NOT NULL, assistant TEXT NOT NULL, fingerprint TEXT NOT NULL, payload TEXT, run TEXT, state TEXT NOT NULL, result TEXT, PRIMARY KEY(chat,user), UNIQUE(chat,assistant))')
+        (self.root / 'data/mappings.sqlite3').chmod(0o600)
+        args = self.with_files(self.args('read this'), self.add_file('file-1', 'a.md', b'# a'))
+        self.assertEqual(await self.make_pipe().pipe(**args), 'answer for read this')
+        with sqlite3.connect(self.root / 'data/mappings.sqlite3') as db:
+            self.assertEqual(db.execute('SELECT files FROM turns').fetchall(), [('["file-1"]',)])
+
+    async def test_image_turn_history_parts_are_matched_without_the_file_block(self):
+        args = self.with_files(self.args('describe this'), self.add_file('file-1', 'shot.png', b'\x89PNG\r\n\x1a\n' + b'x' * 8, 'image/png'))
+        self.assertEqual(await self.make_pipe().pipe(**args), 'answer for describe this')
+        second = self.args('and now?', 'user-message-2', 'assistant-message-2', 'assistant-message-1')
+        block = '<attached_files>\n<file type="file" id="file-1" url="file-1" content_type="image/png" name="shot.png"/>\n</attached_files>\n\n'
+        parts = [{'type': 'text', 'text': block}, {'type': 'text', 'text': 'describe this'}, {'type': 'image_url', 'image_url': {'url': 'file-1'}}]
+        second['body']['messages'] = [{'role': 'user', 'content': parts}, {'role': 'assistant', 'content': 'answer for describe this'}, {'role': 'user', 'content': 'and now?'}]
+        edited = {**second, 'body': copy.deepcopy(second['body'])}
+        edited['body']['messages'][0]['content'][1]['text'] = 'something else'
+        self.assertIn('NEW_CHAT_REQUIRED', await self.make_pipe().pipe(**edited))
+        self.assertEqual(await self.make_pipe().pipe(**second), 'answer for and now?')
+
+    async def test_unusable_attachments_fail_before_any_http(self):
+        cases = {
+            'foreign': lambda: [self.add_file('f', 'a.md', b'x', user_id='someone-else')],
+            'missing': lambda: [{'type': 'file', 'id': 'absent'}],
+            'type': lambda: [self.add_file('f', 'setup.exe', b'MZ', 'application/octet-stream')],
+            'kind': lambda: [{'type': 'collection', 'id': 'knowledge'}],
+            'empty': lambda: [self.add_file('f', 'a.txt', b'', 'text/plain')],
+            'quote': lambda: [self.add_file('f', 'a"b.md', b'x')],
+            'count': lambda: [self.add_file('f' + str(i), str(i) + '.md', b'x') for i in range(9)],
+            # Names aiohttp refuses or the core contract rejects; one bad file stops every upload.
+            'control': lambda: [self.add_file('ok', 'ok.md', b'x'), self.add_file('f', 'notes\x1b.md', b'x')],
+            'delete': lambda: [self.add_file('f', 'a\x7f.md', b'x')],
+            'newline': lambda: [self.add_file('f', 'a\nb.md', b'x')],
+            'backslash': lambda: [self.add_file('f', 'a\\b.md', b'x')],
+            'dots': lambda: [self.add_file('f', '..', b'x', 'text/plain')],
+            # The core's multipart parser decodes these escapes, so the stored name would differ.
+            'escape': lambda: [self.add_file('f', 'a%22b.md', b'x')],
+            # Python's '$' matches before a final newline; the core's formData drops a leading BOM;
+            # the core counts UTF-16 code units for maxLength.
+            'trailing-newline': lambda: [self.add_file('f', 'notes.md\n', b'x', 'text/markdown')],
+            'bom': lambda: [self.add_file('f', '\ufeffnotes.md', b'x')],
+            'utf16-length': lambda: [self.add_file('f', '面' * 150 + '😀' * 44 + '.md', b'x')],
+            'lookup': lambda: [self.files.__setitem__('f', RuntimeError(TOKEN)) or {'type': 'file', 'id': 'f'}],
+        }
+        for change, items in cases.items():
+            self.files.clear()
+            args = self.with_files(self.args(uid='user-' + change, aid='assistant-' + change), *items())
+            args['__chat_id__'] = 'chat-' + change
+            result = await self.make_pipe().pipe(**args)
+            self.assertIn('ATTACHMENT', result, change)
+            self.assertNotIn(TOKEN, result, change)
+        self.assertEqual(self.requests, [])
+
+    async def test_large_text_file_upload_response_is_accepted(self):
+        data = b'line of a long interview guide\n' * (9 * 1024 * 1024 // 31)
+        args = self.with_files(self.args(), self.add_file('file-1', 'guide.md', data))
+        self.assertEqual(await self.make_pipe().pipe(**args), 'answer for first question')
+        self.assertEqual(self.attachments[0]['size'], len(data))
+
+    async def test_uncertain_upload_never_repeats_and_never_runs(self):
+        self.upload_behavior = 'drop'
+        args = self.with_files(self.args(), self.add_file('file-1', 'a.md', b'# a'))
+        self.assertIn('ATTACHMENT_UNKNOWN_NEW_CHAT_REQUIRED', await self.make_pipe().pipe(**args))
+        self.upload_behavior = 'normal'
+        self.assertIn('ATTACHMENT_UNKNOWN_NEW_CHAT_REQUIRED', await self.make_pipe().pipe(**args))
+        self.assertEqual(len(self.mutations('/api/attachments')), 1)
+        self.assertEqual(self.mutations('/api/runs'), [])
+
+    async def test_mismatched_upload_response_is_unknown_and_never_runs(self):
+        self.upload_behavior = 'wrong-sha'
+        args = self.with_files(self.args(), self.add_file('file-1', 'a.md', b'# a'))
+        self.assertIn('ATTACHMENT_UNKNOWN_NEW_CHAT_REQUIRED', await self.make_pipe().pipe(**args))
+        self.assertEqual(self.mutations('/api/runs'), [])
+
+    async def test_rejected_upload_reports_a_fixed_code_without_upstream_body(self):
+        self.upload_behavior = 'reject'
+        args = self.with_files(self.args(), self.add_file('file-1', 'a.md', b'# a'))
+        result = await self.make_pipe().pipe(**args)
+        self.assertIn('ATTACHMENT_REJECTED_NEW_CHAT_REQUIRED', result)
+        self.assertNotIn(TOKEN, result)
+        self.assertIn('ATTACHMENT_REJECTED_NEW_CHAT_REQUIRED', await self.make_pipe().pipe(**args))
+        self.assertEqual(len(self.mutations('/api/attachments')), 1)
+        self.assertEqual(self.mutations('/api/runs'), [])
+
+    async def test_same_message_with_different_files_conflicts(self):
+        first = self.with_files(self.args(), self.add_file('file-1', 'a.md', b'# a'))
+        self.assertEqual(await self.make_pipe().pipe(**first), 'answer for first question')
+        changed = self.with_files(self.args(), self.add_file('file-2', 'b.md', b'# b'))
+        self.assertIn('REQUEST_CONFLICT', await self.make_pipe().pipe(**changed))
+        self.assertIn('REQUEST_CONFLICT', await self.make_pipe().pipe(**self.args()))
+        self.assertEqual(len(self.mutations('/api/attachments')), 1)
 
     async def test_regenerate_edit_branch_and_nonempty_new_chat_reject_before_mutations(self):
         pipe = self.make_pipe()

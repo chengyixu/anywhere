@@ -189,7 +189,18 @@ test('UTF-8 stays strict and carries canonical extraction information without ca
     assert.deepEqual(file.extractionInfo, { method: 'utf8', truncated: false });
     await assert.rejects(f.files.create(principal, textInput, Buffer.from([0xff])));
     await assert.rejects(f.files.create(principal, { ...textInput, mimeType: 'application/json' }, Buffer.from('{broken')));
-    await assert.rejects(f.files.create(principal, textInput, Buffer.from('x'.repeat(100001))));
+  } finally { await f.cleanup(); }
+});
+
+test('long UTF-8 documents keep their whole text for the agent, with no character cap', async () => {
+  const f = await fixture({ async extract() { throw new Error('must not run'); } });
+  try {
+    const bytes = Buffer.from('面'.repeat(181188));
+    const file = await f.files.create(principal, { ...input, name: 'Everything about Interview.md', mimeType: 'text/markdown' }, bytes);
+    assert.equal(file.extraction, 'text');
+    assert.equal(file.text, '面'.repeat(181188));
+    assert.deepEqual(file.extractionInfo, { method: 'utf8', truncated: false });
+    assert.deepEqual((await f.files.read(principal, file.id)).bytes, bytes);
   } finally { await f.cleanup(); }
 });
 

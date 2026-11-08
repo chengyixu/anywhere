@@ -7,6 +7,7 @@ import { createAgentSession, defineTool, DefaultResourceLoader, ModelRuntime, Se
 import { IdSchema, MAGPIE_SESSION_HEADER, type Run, type MagpieContextReadInput } from '../../contracts/index.js';
 import { AppError, type AgentRunner, type AgentTools } from '../../domain/ports.js';
 import { MEMORY_READ_LIMIT, memoryToolResult, projectMemoryContext } from './memory.js';
+import { attachmentPage } from './attachment.js';
 
 export interface PiAgentConfig {
   apiUrl: string; apiKey: string; model: string; sessionDir: string; agentDir?: string;
@@ -97,6 +98,8 @@ export class PiAgentRunner implements AgentRunner {
             if (!input.id) throw new AppError('invalid_input', 'Provide an Anywhere evidence id or a native Magpie agent/sessionId pair');
             return memoryToolResult({ kind: 'read', id: input.id, offset: input.offset, limit: input.limit, result: await contextResult(() => tools.fetch(input.id!), signal) });
           } }),
+        ...(tools.readAttachment ? [defineTool({ name: 'attachment_read', label: 'Read attachment', description: 'Read the text of a file attached to this conversation, by attachment ID. Long files are paged like the read tool; continue with the returned offset until you have what you need.', parameters: Type.Object({ id: Type.String({ minLength: 1, maxLength: 256 }), offset: Type.Optional(Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })) }),
+          execute: async (_id, input, signal) => ({ content: [{ type: 'text' as const, text: attachmentPage(await contextResult(() => tools.readAttachment!(input.id), signal), input.offset) }], details: {} }) })] : []),
         ...(tools.recent ? [defineTool({ name: 'context_recent', label: 'Recent context', description: 'Read recent retained Anywhere evidence for the authenticated owner. Retention order does not prove original event time.', parameters: Type.Object({}),
           execute: async (_id, _input, signal) => memoryToolResult({ kind: 'recent', result: await contextResult(() => tools.recent!(), signal) }) })] : []),
       ];

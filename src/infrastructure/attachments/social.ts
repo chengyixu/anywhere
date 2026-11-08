@@ -165,7 +165,7 @@ export function createSocialMedia(options: SocialMediaOptions): Required<NonNull
           } catch (error) {
             if (error instanceof AppError && ['SOCIAL_UNBOUND', 'SOCIAL_DISABLED', 'FORBIDDEN', 'SOCIAL_MEDIA_CONFLICT', 'RESOURCE_DISABLED', 'NOT_FOUND'].includes(error.code)) throw error;
             // AttachmentStore rejects these before writing original bytes.
-            const rejected = error instanceof AppError && ['INVALID_ATTACHMENT', 'ATTACHMENT_SIZE', 'ATTACHMENT_TEXT_LIMIT'].includes(error.code);
+            const rejected = error instanceof AppError && ['INVALID_ATTACHMENT', 'ATTACHMENT_SIZE'].includes(error.code);
             if (!rejected) {
               // The file and JSONB metadata may already be committed. Keep pending.
               throw new AppError('SOCIAL_MEDIA_PENDING', 'Media retention outcome is uncertain; inspect before retrying', 409);

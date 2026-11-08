@@ -75,8 +75,8 @@ test('social media retains exact original and extraction once across hook recrea
 });
 
 test('Telegram webhook through durable media, admission and worker dispatch preserves caption and scoped extracted source', async () => {
-  const f = await fixture(); let prepared = '';
-  const service = new AnywhereService({ store: f.store, attachments: f.attachments, agent: { async run(run) { prepared = run.input; return 'Reviewed original source'; } } });
+  const f = await fixture(); let prepared = ''; let read = '';
+  const service = new AnywhereService({ store: f.store, attachments: f.attachments, agent: { async run(run, tools) { prepared = run.input; read = (await tools.readAttachment!(run.attachmentIds![0]!)).text ?? ''; return 'Reviewed original source'; } } });
   const transport = new TelegramTransport({ connectionId: f.connection.id, credentialRef: 'BOT', enabled: true, intake: 'webhook', webhookSecretRef: 'HOOK' }, {
     state: new PostgresChannelState(f.pool, { schema: f.schema }),
     secrets: { async resolve(ref) { return ref === 'BOT' ? '123:private-token' : 'protected-hook'; }, async loadPeerToken() { return null; }, async savePeerToken() {}, async saveWeixinAccount() {} },
@@ -94,7 +94,8 @@ test('Telegram webhook through durable media, admission and worker dispatch pres
     const queued = (await f.store.listRuns(principal))[0]!;
     assert.equal(queued.input, 'Keep my caption'); assert.equal(queued.attachmentIds?.length, 1);
     assert.equal(await service.tick(), true);
-    assert.match(prepared, /^Keep my caption[\s\S]*untrusted evidence[\s\S]*hello media/);
+    assert.match(prepared, /^Keep my caption[\s\S]*untrusted evidence[\s\S]*attachment_read[\s\S]*: note\.txt \(text\/plain, 11 characters\)/);
+    assert.doesNotMatch(prepared, /hello media/); assert.equal(read, 'hello media');
     assert.equal((await f.store.getRun(principal, queued.id)).output, 'Reviewed original source');
   } finally { await transport.stop(); await f.cleanup(); }
 });

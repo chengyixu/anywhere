@@ -94,7 +94,6 @@ export class AttachmentStore {
         if (text.includes('\0')) throw new Error();
         if (input.mimeType === 'application/json') JSON.parse(text);
       } catch { throw new AppError('INVALID_ATTACHMENT', 'Text attachment must be valid UTF-8 and match its declared format'); }
-      if (text.length > 100000) throw new AppError('ATTACHMENT_TEXT_LIMIT', 'Text exceeds the conversation extraction limit', 413);
       result = { text, extractionInfo: { method: 'utf8', truncated: false } };
     }
     const id = randomUUID();

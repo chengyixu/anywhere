@@ -35,7 +35,6 @@ public struct APIClientError: Error, LocalizedError, Sendable {
         switch code {
         case "ATTACHMENTS_UNCONFIGURED": return "Attachment storage is not configured on this core."
         case "ATTACHMENT_SIZE": return "Choose a nonempty attachment within the core's size limit."
-        case "ATTACHMENT_TEXT_LIMIT": return "The attachment exceeds the core's text extraction limit."
         case "INVALID_ATTACHMENT": return "The attachment contents do not match a supported file format."
         default: break
         }
