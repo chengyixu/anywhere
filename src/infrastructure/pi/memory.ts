@@ -2,6 +2,8 @@ import type { ContextEvent } from '@earendil-works/pi-coding-agent';
 import { ContextItemSchema, SearchResultSchema, type ContextItem, type SearchResult, type MagpieContextSearch, type MagpieContextRead } from '../../contracts/index.js';
 
 export const MEMORY_READ_LIMIT = 4000;
+/** Session custom-message type of the prepared core memory packet sent with each run. */
+export const MEMORY_PACKET_TYPE = 'anywhere-core-memory';
 const SNIPPET_LIMIT = 1200;
 const RESULT_ITEMS = 8;
 const presentationNotice = 'Bounded model context; originals remain retained. Use context_read with an evidence ID and offset/limit for details. Offsets count UTF-16 code units; cut also includes any upstream truncation.';
@@ -62,13 +64,13 @@ function parse(text: string): unknown {
 
 /** Copy model/compaction context without editing the persistent session; false omits all prepared snapshots. */
 export function projectMemoryContext(messages: ContextEvent['messages'], hasPreparedMemory: boolean): ContextEvent['messages'] {
-  const latestPrepared = hasPreparedMemory ? messages.findLastIndex(message => message.role === 'custom' && message.customType === 'anywhere-core-memory') : -1;
+  const latestPrepared = hasPreparedMemory ? messages.findLastIndex(message => message.role === 'custom' && message.customType === MEMORY_PACKET_TYPE) : -1;
   const calls = new Map(messages.filter(message => message.role === 'assistant').flatMap(message => message.content.flatMap(part => part.type === 'toolCall' ? [[part.id, part.arguments] as const] : [])));
   const seen = new Set<string>();
   const projected: ContextEvent['messages'] = [];
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]!;
-    if (message.role === 'custom' && message.customType === 'anywhere-core-memory' && index !== latestPrepared) continue;
+    if (message.role === 'custom' && message.customType === MEMORY_PACKET_TYPE && index !== latestPrepared) continue;
     if (message.role !== 'toolResult' || message.isError || !['context_search', 'context_read', 'context_recent'].includes(message.toolName)) { projected.push(message); continue; }
     const text = message.content.filter(part => part.type === 'text').map(part => part.text).join('\n');
     let value = parse(text);

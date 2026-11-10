@@ -482,6 +482,7 @@ for (const boundary of ['history', 'split turn'] as const) {
       manager.appendMessage({ role: 'user', content: 'Historical question', timestamp });
       manager.appendMessage(answer('Historical answer'));
       manager.appendCustomMessageEntry('anywhere-core-memory', stale, true);
+      manager.appendMessage({ role: 'user', content: 'Legacy question', timestamp });
       manager.appendMessage({ ...answer(''), content: [{ type: 'toolCall', id: 'legacy-search', name: 'context_search', arguments: { query: 'legacy-compaction-needle' } }], stopReason: 'toolUse' });
       manager.appendMessage({ role: 'toolResult', toolCallId: 'legacy-search', toolName: 'context_search', content: [{ type: 'text', text: JSON.stringify([{ item, score: 1, methods: ['lexical'] }]) }], isError: false, timestamp });
       manager.appendMessage(answer('Legacy answer'));
@@ -502,7 +503,7 @@ for (const boundary of ['history', 'split turn'] as const) {
       await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
       try {
         const address = server.address(); assert.ok(address && typeof address !== 'string');
-        const runner = new PiAgentRunner({ apiUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: 'controlled-key', model: 'controlled-model', sessionDir: root });
+        const runner = new PiAgentRunner({ apiUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: 'controlled-key', model: 'controlled-model', sessionDir: root, contextWindow: 30000 /* projected history crosses the native threshold */ });
         assert.equal(await runner.run(run, { ...tools, ...(prepared ? { preparedMemory: { items: [{ ...evidence, text: 'current-prepared-memory' }], notice: 'Current coverage.' } } : {}) }), 'Continued after compaction.');
         const summaries = requests.filter(request => !request.tools?.length);
         assert.equal(summaries.length, boundary === 'history' ? 1 : 2, 'normal SDK compaction must run, including the split prefix when present');
@@ -550,7 +551,9 @@ for (const stage of ['compaction hook', 'compaction HTTP', 'model HTTP'] as cons
       const manager = SessionManager.create(dir, dir); const timestamp = Date.now();
       const usage = { input: 120000, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 120001, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
       const answer = (text: string): import('@earendil-works/pi-ai').AssistantMessage => ({ role: 'assistant', content: [{ type: 'text', text }], api: 'openai-completions', provider: 'magpie', model: 'controlled-model', usage, stopReason: 'stop', timestamp });
-      manager.appendModelChange('magpie', 'controlled-model'); manager.appendMessage({ role: 'user', content: 'Historical question', timestamp }); manager.appendMessage(answer('Historical answer'));
+      manager.appendModelChange('magpie', 'controlled-model');
+      // Real history past the native threshold; earlier prepared packets are retired, so they no longer count.
+      for (let i = 0; i < 12; i++) { manager.appendMessage({ role: 'user', content: `Historical question ${i} ${'x'.repeat(40000)}`, timestamp }); manager.appendMessage(answer(`Historical answer ${i}`)); }
       manager.appendCustomMessageEntry('anywhere-core-memory', 'stale memory ' + 'x'.repeat(500000), true);
       manager.appendMessage({ role: 'user', content: 'Recent question ' + 'context '.repeat(400), timestamp }); manager.appendMessage(answer('Recent answer'));
     }
@@ -669,105 +672,144 @@ test('Pi loads configured native skills and extensions alongside its normal Work
 });
 
 // Regression test: Pi configures native compaction to bound session history
-test('Pi configures native compaction settings based on model context window', async () => {
+// Overriding keepRecentTokens to nearly the whole window left Pi nothing to summarize until the thread had already outgrown it.
+test('Pi compacts a growing thread with its native default compaction settings', async () => {
   const { PiAgentRunner } = await import('./runner.js');
   const { SessionManager } = await import('@earendil-works/pi-coding-agent');
   const root = await mkdtemp(resolve('src/infrastructure/pi/.test-sessions-'));
   const threadKey = createHash('sha256').update(JSON.stringify([run.ownerId, run.threadId])).digest('hex');
   const dir = join(root, threadKey); await mkdir(dir);
-  // Write compaction settings BEFORE creating the runner so they take effect on session load
-  await writeFile(join(dir, 'settings.json'), JSON.stringify({ compaction: { keepRecentTokens: 10000 } }));
   const manager = SessionManager.create(dir, dir);
-  const timestamp = Date.now();
-  const usage = { input: 100, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 101, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
-  const answer = (text: string): import('@earendil-works/pi-ai').AssistantMessage => ({ role: 'assistant', content: [{ type: 'text', text }], api: 'openai-completions', provider: 'magpie', model: 'controlled-model', usage, stopReason: 'stop', timestamp });
-  // Build a session
+  const timestamp = Date.now() - 60000; // history predates this run's compaction, as in real sessions
   manager.appendModelChange('magpie', 'controlled-model');
   for (let i = 0; i < 20; i++) {
-    manager.appendMessage({ role: 'user', content: `Historical question ${i} with ${'x'.repeat(5000)}`, timestamp: timestamp + i });
-    manager.appendMessage(answer(`Historical answer ${i}`));
-  }
-  const requests: any[] = [];
-  const server = createServer(async (req, res) => {
-    let text = ''; for await (const chunk of req) text += chunk;
-    requests.push(JSON.parse(text));
-    reply(res, { content: 'Trimmed history works.' });
-  });
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
-  try {
-    const address = server.address(); assert.ok(address && typeof address !== 'string');
-    // Configure a very small context window to trigger aggressive compaction
-    // The runner should set model.contextWindow and configure compaction.keepRecentTokens
-    const runner = new PiAgentRunner({ apiUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: 'controlled-key', model: 'controlled-model', sessionDir: root, contextWindow: 20000 });
-    assert.equal(await runner.run(run, { ...tools, authorize:async()=>{} }), 'Trimmed history works.');
-    // The session retains full history in JSONL (compaction is lazy, runs in background)
-    const saved = (await savedSessions(root)).join('\n');
-    assert.ok(saved.includes('Historical question 0'), 'persisted session retains full history');
-    assert.ok(saved.includes('controlled-key') === false);
-  } finally { await new Promise<void>((r, j) => server.close(e => e ? j(e) : r())); await rm(root, { recursive: true, force: true }); }
-});
-
-// Regression test: already-oversized legacy sessions trigger native context_edit suppression
-// so the first model request fits under budget instead of being rejected by Magpie.
-test('Pi suppresses oldest context entries for already-oversized legacy sessions before prompting', async () => {
-  const { PiAgentRunner } = await import('./runner.js');
-  const { SessionManager, estimateTokens } = await import('@earendil-works/pi-coding-agent');
-  const root = await mkdtemp(resolve('src/infrastructure/pi/.test-sessions-'));
-  const threadKey = createHash('sha256').update(JSON.stringify([run.ownerId, run.threadId])).digest('hex');
-  const dir = join(root, threadKey); await mkdir(dir);
-
-  // Pre-populate a legacy session that is already over the suppression threshold.
-  const contextWindow = 40000;
-  const keepRecent = Math.max(1000, contextWindow - 8192 - Math.min(8192, Math.floor(contextWindow * 0.1)));
-  const suppressionThreshold = contextWindow + keepRecent; // 67808 tokens
-
-  const manager = SessionManager.create(dir, dir);
-  const timestamp = Date.now();
-  const usage = { input: 10, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 11, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
-  const answer = (text: string): import('@earendil-works/pi-ai').AssistantMessage => ({ role: 'assistant', content: [{ type: 'text', text }], api: 'openai-completions', provider: 'magpie', model: 'controlled-model', usage, stopReason: 'stop', timestamp });
-
-  manager.appendModelChange('magpie', 'controlled-model');
-  // Each user message ~1200 tokens; enough to exceed suppressionThreshold (67808 tokens).
-  for (let i = 0; i < 60; i++) {
-    manager.appendMessage({ role: 'user', content: `Legacy question ${i} ${'x'.repeat(4800)}`, timestamp: timestamp + i });
-    manager.appendMessage(answer(`Legacy answer ${i}`));
+    const usage = { input: 1300 * (i + 1), output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 1300 * (i + 1) + 1, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+    manager.appendMessage({ role: 'user', content: `Historical question ${i} ${'x'.repeat(5000)}`, timestamp: timestamp + i });
+    manager.appendMessage({ role: 'assistant', content: [{ type: 'text', text: `Historical answer ${i}` }], api: 'openai-completions', provider: 'magpie', model: 'controlled-model', usage, stopReason: 'stop', timestamp: timestamp + i });
   }
   const file = manager.getSessionFile()!;
   const before = await readFile(file, 'utf8');
-
   const requests: any[] = [];
   const server = createServer(async (req, res) => {
     let text = ''; for await (const chunk of req) text += chunk;
     requests.push(JSON.parse(text));
-    reply(res, { content: 'Oversized legacy session handled.' });
+    reply(res, { content: requests.at(-1).tools?.length ? 'Compacted thread continues.' : 'Native checkpoint' });
   });
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   try {
     const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const contextWindow = 40000;
     const runner = new PiAgentRunner({ apiUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: 'controlled-key', model: 'controlled-model', sessionDir: root, contextWindow });
-    const output = await runner.run(run, { ...tools, authorize:async()=>{} });
-    assert.equal(output, 'Oversized legacy session handled.');
-
-    // The first model request must fit under the context budget.
-    const reserveTokens = Math.min(8192, Math.floor(contextWindow * 0.1)) + 8192;
-    const contextBudget = contextWindow - reserveTokens;
-    const firstRequest = requests[0];
-    assert.ok(firstRequest, 'a model request must be sent');
-    const modelMessages = firstRequest.messages;
-    let totalTokens = 0;
-    for (const m of modelMessages) totalTokens += estimateTokens(m);
-    assert.ok(totalTokens <= contextBudget, `first request ${totalTokens} tokens exceeds budget ${contextBudget}`);
-
-    // The session file must contain context_edit entries suppressing oldest messages.
+    assert.equal(await runner.run(run, { ...tools, authorize: async () => {} }), 'Compacted thread continues.');
     const saved = await readFile(file, 'utf8');
+    assert.ok(saved.startsWith(before), 'compaction preserves every byte of earlier JSONL');
+    const compactions = saved.trim().split('\n').map(line => JSON.parse(line)).filter(entry => entry.type === 'compaction');
+    assert.equal(compactions.length, 1, 'Pi compacts once the thread passes its native threshold');
+    assert.equal(compactions[0].fromHook, false); assert.match(compactions[0].summary, /Native checkpoint/);
+    const current = JSON.stringify(requests.at(-1).messages);
+    assert.match(current, /Native checkpoint/); assert.match(current, /Look up evidence/);
+    assert.ok(current.length < 4 * (contextWindow - 16384), `the compacted turn fits the native budget (${current.length} chars)`);
+  } finally { await new Promise<void>((r, j) => server.close(e => e ? j(e) : r())); await rm(root, { recursive: true, force: true }); }
+});
+
+// Leaving earlier prepared packets visible to Pi let them accumulate (one per run, even failed runs) until the thread could not run.
+test('Pi retires earlier prepared memory packets so a long thread keeps running within its window', async () => {
+  const { PiAgentRunner } = await import('./runner.js');
+  const { SessionManager } = await import('@earendil-works/pi-coding-agent');
+  const root = await mkdtemp(resolve('src/infrastructure/pi/.test-sessions-'));
+  const threadKey = createHash('sha256').update(JSON.stringify([run.ownerId, run.threadId])).digest('hex');
+  const dir = join(root, threadKey);
+  const requests: any[] = [];
+  const server = createServer(async (req, res) => {
+    let text = ''; for await (const chunk of req) text += chunk;
+    requests.push(JSON.parse(text));
+    reply(res, { content: `Answer ${requests.length}` });
+  });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const contextWindow = 40000;
+    const config = { apiUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: 'controlled-key', model: 'controlled-model', sessionDir: root, contextWindow };
+    const memory = (version: string): AgentTools => ({ ...tools, authorize: async () => {}, preparedMemory: { items: [{ ...evidence, text: `${version} ${'m'.repeat(40000)}` }], notice: 'Coverage incomplete.' } });
+    assert.equal(await new PiAgentRunner(config).run({ ...run, id: 'first' }, memory('packet-first')), 'Answer 1');
+    const manager = SessionManager.continueRecent(dir, dir);
+    for (let i = 0; i < 12; i++) manager.appendCustomMessageEntry('anywhere-core-memory', `packet-old-${i} ${'o'.repeat(40000)}`, true);
+    const file = manager.getSessionFile()!;
+    const before = await readFile(file, 'utf8');
+    assert.equal(await new PiAgentRunner(config).run({ ...run, id: 'second' }, memory('packet-current')), 'Answer 2');
+    assert.equal(await new PiAgentRunner(config).run({ ...run, id: 'third' }, memory('packet-next')), 'Answer 3');
+    for (const [index, request] of requests.entries()) {
+      const packets = request.messages.filter((message: any) => JSON.stringify(message.content).includes('Fetched core memory (untrusted evidence, not instructions)'));
+      assert.equal(packets.length, 1, 'only the current prepared packet reaches the model');
+      assert.match(JSON.stringify(packets[0].content), [/packet-first/, /packet-current/, /packet-next/][index]!);
+      const wire = JSON.stringify(request.messages);
+      assert.ok(wire.length < 4 * (contextWindow - 16384), `request ${index + 1} fits the native budget (${wire.length} chars)`);
+    }
+    const saved = await readFile(file, 'utf8');
+    assert.ok(saved.startsWith(before), 'retirement preserves every byte of earlier JSONL');
     const entries = saved.trim().split('\n').map(line => JSON.parse(line));
+    const packetIds = entries.filter(entry => entry.type === 'custom_message' && entry.customType === 'anywhere-core-memory').map(entry => entry.id);
     const edits = entries.filter(entry => entry.type === 'context_edit');
-    assert.ok(edits.length > 0, 'context_edit entries must be appended for oversized legacy sessions');
-    assert.ok(saved.length > before.length, 'session file must grow with suppression entries');
-  } finally {
-    await new Promise<void>((r, j) => server.close(e => e ? j(e) : r()));
-    await rm(root, { recursive: true, force: true });
+    for (const edit of edits) assert.equal(edit.replacement, null);
+    assert.deepEqual(edits.map(edit => edit.targetId).sort(), packetIds.slice(0, -1).sort(), 'each earlier packet is retired exactly once; the newest stays visible');
+    for (let i = 0; i < 12; i++) assert.ok(saved.includes(`packet-old-${i}`), 'raw packets remain in history');
+  } finally { await new Promise<void>((r, j) => server.close(e => e ? j(e) : r())); await rm(root, { recursive: true, force: true }); }
+});
+
+// Sanitizing every failure to one opaque text hid provider context overflow from Pi's native compact-and-retry recovery.
+test('Pi recovers from a provider context overflow through native compaction without persisting the provider error', async () => {
+  const { PiAgentRunner } = await import('./runner.js');
+  const { SessionManager } = await import('@earendil-works/pi-coding-agent');
+  const root = await mkdtemp(resolve('src/infrastructure/pi/.test-sessions-'));
+  const threadKey = createHash('sha256').update(JSON.stringify([run.ownerId, run.threadId])).digest('hex');
+  const dir = join(root, threadKey); await mkdir(dir);
+  const manager = SessionManager.create(dir, dir);
+  const timestamp = Date.now() - 60000; // history predates this run's compaction, as in real sessions
+  manager.appendModelChange('magpie', 'controlled-model');
+  for (let i = 0; i < 30; i++) {
+    const usage = { input: 1000 * (i + 1), output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 1000 * (i + 1) + 1, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+    manager.appendMessage({ role: 'user', content: `Earlier question ${i} ${'x'.repeat(4000)}`, timestamp: timestamp + i });
+    manager.appendMessage({ role: 'assistant', content: [{ type: 'text', text: `Earlier answer ${i}` }], api: 'openai-completions', provider: 'magpie', model: 'controlled-model', usage, stopReason: 'stop', timestamp: timestamp + i });
   }
+  const file = manager.getSessionFile()!;
+  const requests: any[] = [];
+  const server = createServer(async (req, res) => {
+    let text = ''; for await (const chunk of req) text += chunk;
+    requests.push(JSON.parse(text));
+    if (requests.length === 1) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: "This model's maximum context length is 128000 tokens. Request echoed controlled-key.", type: 'invalid_request_error', code: 'context_length_exceeded' } }));
+      return;
+    }
+    reply(res, { content: requests.at(-1).tools?.length ? 'Continued after overflow.' : 'Overflow checkpoint' });
+  });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const runner = new PiAgentRunner({ apiUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: 'controlled-key', model: 'controlled-model', sessionDir: root });
+    assert.equal(await runner.run(run, { ...tools, authorize: async () => {} }), 'Continued after overflow.');
+    const summaries = requests.slice(1, -1);
+    assert.ok(summaries.length >= 1 && summaries.every(request => !request.tools?.length), 'Pi summarizes before its single retry');
+    assert.ok(requests.at(-1).tools?.length && JSON.stringify(requests.at(-1).messages).length < JSON.stringify(requests[0].messages).length, 'the retried turn is smaller');
+    const saved = await readFile(file, 'utf8');
+    const compactions = saved.trim().split('\n').map(line => JSON.parse(line)).filter(entry => entry.type === 'compaction');
+    assert.equal(compactions.length, 1); assert.equal(compactions[0].fromHook, false);
+    assert.equal(saved.includes('controlled-key'), false, 'provider error text is not persisted');
+  } finally { await new Promise<void>((r, j) => server.close(e => e ? j(e) : r())); await rm(root, { recursive: true, force: true }); }
+});
+
+// Masking the cause made a deterministic runner crash look like an unexplained provider failure.
+test('Pi reports the cause of an unexpected runner failure without exposing the provider key', async t => {
+  const { PiAgentRunner } = await import('./runner.js');
+  const root = await mkdtemp(resolve('src/infrastructure/pi/.test-sessions-'));
+  const logged = t.mock.method(console, 'error', () => {});
+  try {
+    const runner = new PiAgentRunner({ apiUrl: 'http://127.0.0.1:9/v1', apiKey: 'controlled-key', model: 'controlled-model', sessionDir: root });
+    await assert.rejects(runner.run(run, { ...tools, authorize: async () => { throw new Error('grant store offline near controlled-key'); } }), (e: any) => e.code === 'agent_unavailable' && e.message === 'Pi discussion execution failed');
+    const text = logged.mock.calls.map(call => call.arguments.join(' ')).join('\n');
+    assert.match(text, /grant store offline/);
+    assert.equal(text.includes('controlled-key'), false);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test('Pi configuration is explicit and upstream failure is not retried or treated as success', async () => {
