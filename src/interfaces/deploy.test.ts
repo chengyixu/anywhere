@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,rm,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const exec=promisify(execFile);
@@ -41,4 +41,11 @@ test('deployment uses separate secret environments, explicit image pins, private
   assert.deepEqual(core.cap_drop,['ALL']);assert.ok(core.healthcheck);assert.equal(core.restart,'unless-stopped');
   assert.ok(core.volumes.every((v:{source:string})=>!v.source.includes('magpie')));
  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('Herdr default shell ships executable so a restarted session can respawn the core pane',async()=>{
+ const repository=new URL('../..',import.meta.url).pathname,shell='deploy/anywhere-shell.sh';
+ const {stdout}=await exec('git',['ls-files','--stage',shell],{cwd:repository});
+ assert.equal(stdout.split(' ')[0],'100755');
+ assert.notEqual((await stat(join(repository,shell))).mode&0o111,0);
 });
