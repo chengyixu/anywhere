@@ -1,6 +1,6 @@
 # ADR-0002: Open WebUI consumes Anywhere runs
 
-Status: deployed with Nexora SSO and explicit native Phone call / I speak → text modes. Public HTTPS QA verified native recording through real ASR/Anywhere and mode-specific speech dispatch/playback using synthetic input. Text, Work, retained memory, cancellation, restart persistence and isolated snapshot restore passed; human-audible microphone/output and iOS device acceptance remain separate.
+Status: deployed with Nexora SSO and explicit native Phone call / I speak → text modes. Public HTTPS QA verified native recording through real ASR/Anywhere and mode-specific speech dispatch/playback using synthetic input. Text, Work, retained memory, cancellation, restart persistence and isolated snapshot restore passed; spoken replies use the native OpenAI TTS engine pointed at a loopback Volcengine adapter (2026-10-29, headless playback verified); human-audible microphone/output and iOS device acceptance remain separate.
 
 The owner requested Open WebUI for text chat and continuous spoken conversation across iPhone, Mac and the web, with Anywhere memory and task execution. Use the official Open WebUI release and its supported Pipe Function seam. Do not fork its UI or add another inference router.
 

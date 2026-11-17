@@ -1,0 +1,27 @@
+[Unit]
+Description=Anywhere Open WebUI speech adapter (Volcengine Doubao TTS 2.0)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/anywhere-openwebui-tts/tts_adapter.py
+Environment=TTS_PORT=4881
+Environment=TTS_DEFAULT_VOICE=zh_female_xiaohe_uranus_bigtts
+LoadCredential=volcengine-key:/opt/openwebui/private/volcengine-key
+LoadCredential=adapter-token:/opt/openwebui/private/tts-adapter-token
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+MemoryMax=256M
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

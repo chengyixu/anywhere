@@ -16,7 +16,11 @@ On a phone, listening in `I speak → text` does not cover the screen: `ChatCont
 - Patch SHA-256: `f095100e0b880f4134beb40ec0ba8880a5e067bfba79431bd7cac41376d9b2cb`.
 - `manifest.json` records every pristine/patched source checksum.
 
-Only seven source files change: `src/lib/stores/voiceMode.ts`, `src/lib/components/chat/Chat.svelte`, `src/lib/components/chat/ChatControls.svelte`, `src/lib/components/chat/MessageInput.svelte`, `src/lib/components/chat/MessageInput/CallOverlay.svelte`, `src/lib/components/chat/MessageInput/CallPanel.svelte`, and `src/lib/components/chat/MessageInput/VoiceModeSelector.svelte`. No dependency, lockfile, recorder, STT route, provider, backend, login or account configuration changes are part of this patch. Mode is session-local and resets to text on reload; it is not persisted.
+Only eight source files change: `src/lib/stores/voiceMode.ts`, `src/lib/components/chat/Chat.svelte`, `src/lib/components/chat/ChatControls.svelte`, `src/lib/components/chat/MessageInput.svelte`, `src/lib/components/chat/MessageInput/CallOverlay.svelte`, `src/lib/components/chat/MessageInput/CallPanel.svelte`, `src/lib/components/chat/MessageInput/VoiceModeSelector.svelte`, and `src/lib/components/common/RichTextInput.svelte`. No dependency, lockfile, recorder, STT route, provider, backend, login or account configuration changes are part of this patch. Mode is session-local and resets to text on reload; it is not persisted.
+
+## Composer Enter fix
+
+Upstream's Enter handler in `RichTextInput.svelte` computes the current line with `$from.before($from.depth)`. When the selection sits at document depth 0 (Select All, or a selected top-level node) this throws `RangeError: There is no position before the top-level node` on every Enter. Upstream `main` still has it. The patch reads the same line with `$from.start()`/`$from.end()`, which returns identical text inside a paragraph and the whole document at depth 0. `composer-enter.test.ts` runs the real handler lines against real ProseMirror selections.
 
 The supported integration uses Open WebUI's native current-model call path (`audio.realtime.enabled=false`). The separate upstream realtime bridge is unchanged. Live configuration was confirmed by the delivery owner. Keep that boundary explicit when upgrading; do not silently route the selector to a realtime provider.
 

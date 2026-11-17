@@ -1,6 +1,8 @@
 # Native voice UI sector
 
-Owns the seven-file native Open WebUI v0.12.4 source patch, exact upstream/patched checksums, reproducible patch generator and focused mode contracts. Read README.md for the source pin, supported native current-model path and local commands. Source artifacts are generated delivery inputs; voice-modes.patch and manifest.json are the canonical reviewed representation.
+Owns the eight-file native Open WebUI v0.12.4 source patch, exact upstream/patched checksums, reproducible patch generator and focused mode/composer contracts. Read README.md for the source pin, supported native current-model path and local commands. Source artifacts are generated delivery inputs; voice-modes.patch and manifest.json are the canonical reviewed representation.
+
+Composer Enter: `RichTextInput.svelte` reads the current line with `$from.start()`/`$from.end()`. Upstream's `$from.before($from.depth)` throws `RangeError: There is no position before the top-level node` when the selection sits at depth 0 (Select All, top-level node selection); upstream main still has it. `composer-enter.test.ts` runs the real handler lines against real ProseMirror selections.
 
 Phone layout: text-mode listening is a bottom dock that keeps the chat visible; only Phone call is full screen; one `CallPanel` instance serves both so mode switches never restart capture. Maintain one shared typed call/text mode with text as default. Selector changes are output-only and never request capture. Keep the selector accessible in both composer and active overlay, even while generating or dictating; start/stop listening stays explicit. Reuse native recording, ASR, normal chat queue and browser/server/Kokoro TTS. No new provider, STT route or recorder. Do not change native authentication, Anywhere known-outcome/cancellation semantics, dependency manifests or lockfiles.
 

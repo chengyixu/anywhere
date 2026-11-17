@@ -8,5 +8,5 @@ export default {
 		'svelte/store': resolve(dependencies, 'svelte/src/store/index-server.js'),
 		vitest: resolve(dependencies, 'vitest/dist/index.js')
 	} },
-	test: { include: ['integrations/openwebui/voice-ui/voice-modes.test.ts'], poolOptions: { threads: { singleThread: true } } }
+	test: { include: ['integrations/openwebui/voice-ui/voice-modes.test.ts', 'integrations/openwebui/voice-ui/composer-enter.test.ts'], poolOptions: { threads: { singleThread: true } } }
 };

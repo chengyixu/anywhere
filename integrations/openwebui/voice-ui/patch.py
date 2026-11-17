@@ -17,6 +17,7 @@ FILES = (
     'src/lib/components/chat/MessageInput/CallOverlay.svelte',
     'src/lib/components/chat/MessageInput/CallPanel.svelte',
     'src/lib/components/chat/MessageInput/VoiceModeSelector.svelte',
+    'src/lib/components/common/RichTextInput.svelte',
 )
 HERE = Path(__file__).resolve().parent
 

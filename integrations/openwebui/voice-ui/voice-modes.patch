@@ -1015,3 +1015,17 @@ new file mode 100644
 +			: 'Continuous listening · text-only replies. Start listening when ready.'}
 +	</p>
 +</fieldset>
+diff --git a/src/lib/components/common/RichTextInput.svelte b/src/lib/components/common/RichTextInput.svelte
+--- a/src/lib/components/common/RichTextInput.svelte
++++ b/src/lib/components/common/RichTextInput.svelte
+@@ -1223,9 +1223,7 @@
+ 
+ 								const { state } = view;
+ 								const { $from } = state.selection;
+-								const lineStart = $from.before($from.depth);
+-								const lineEnd = $from.after($from.depth);
+-								const lineText = state.doc.textBetween(lineStart, lineEnd, '\n', '\0').trim();
++								const lineText = state.doc.textBetween($from.start(), $from.end(), '\n', '\0').trim();
+ 								if (event.shiftKey && !isCtrlPressed) {
+ 									if (lineText.startsWith('```')) {
+ 										// Fix GitHub issue #16337: prevent backtick removal for lines starting with ```

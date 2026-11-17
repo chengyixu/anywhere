@@ -15,8 +15,8 @@ class ReviewedPatchContract(unittest.TestCase):
         self.assertEqual(manifest['upstream_version'], '0.12.4')
         self.assertEqual(manifest['upstream_commit'], '33c1978d5bad52a31df75ea55143025dfad18d16')
         self.assertEqual(hashlib.sha256(patch).hexdigest(), manifest['patch_sha256'])
-        self.assertEqual(len(manifest['files']), 7)
-        self.assertEqual(patch.count(b'diff --git '), 7)
+        self.assertEqual(len(manifest['files']), 8)
+        self.assertEqual(patch.count(b'diff --git '), 8)
 
 @unittest.skipUnless(SOURCE, 'OPENWEBUI_SOURCE is required for the explicit native-source gate')
 class NativeVoiceContract(unittest.TestCase):
