@@ -279,3 +279,41 @@ test('a query over the embedding budget is fitted before it is embedded, and key
   assert.equal(calls.embed[0]![0][0],long.slice(0,100));
   assert.equal(calls.lexical[0]![1],long);
 });
+
+for(const mode of ['discuss','work'] as const)test(`${mode} dispatch still completes when all retrieval backends fail (even for input "0.")`,async()=>{
+  const f=fixture({searchLexical:async()=>{throw timeout();},searchVector:async()=>{throw providerFailure();}},async()=>{throw providerFailure();});
+  const recentItem={...hit('recent-only','recent',42).item,text:'Recent conversation evidence'};
+  const run:Run={id:'run-zero',ownerId:'owner',threadId:'thread',input:'0.',requestId:'request-zero',mode,state:'running',output:'',createdAt:timestamp,updatedAt:timestamp};
+  let prepared:AgentTools['preparedMemory'];let finished:Run|undefined;
+  const store={
+    ...f.store,
+    async ownerPrincipals(){return [{...principal,admin:true}];},async authenticate(){return principal;},
+    async getRun(){return run;},async claimRun(){return run;},async authorizeRun(){return principal;},async recentContext(){return [recentItem];},
+    async fetchContext(){return [];},
+    async updateRun(_id:string,state:Run['state'],output:string,error?:string){finished={...run,state,output,...(error?{error}:{})};return finished;},
+  } satisfies Pick<Store,'searchLexical'|'searchVector'|'getRun'|'claimRun'|'authorizeRun'|'authenticate'|'ownerPrincipals'|'recentContext'|'fetchContext'|'updateRun'>;
+  const service=new AnywhereService({store:store as unknown as Store,embeddings:f.embeddings,agent:{async run(input,tools){prepared=tools.preparedMemory;return `Answered ${input.input}`;}}});
+  assert.equal(await service.tick(),true);
+  assert.equal(finished?.state,'completed',JSON.stringify(finished));
+  assert.equal(finished?.output,'Answered 0.');
+  assert.deepEqual(prepared?.items,[recentItem]);
+  assert.match(prepared?.notice??'',/memory search.*unavailable/i);
+  assert.doesNotMatch(prepared?.notice??'',/private-|57014/);
+});
+
+test('dispatch still fails closed on a 4xx authorization denial during memory preparation',async()=>{
+  const f=fixture({searchLexical:async()=>{throw new AppError('FORBIDDEN','Revoked grant',403);}});
+  const run:Run={id:'run-denied',ownerId:'owner',threadId:'thread',input:'0.',requestId:'request-denied',mode:'discuss',state:'running',output:'',createdAt:timestamp,updatedAt:timestamp};
+  let finished:Run|undefined;let agentCalled=false;
+  const store={
+    ...f.store,
+    async ownerPrincipals(){return [{...principal,admin:true}];},async authenticate(){return principal;},
+    async getRun(){return run;},async claimRun(){return run;},async authorizeRun(){return principal;},async recentContext(){return [];},
+    async fetchContext(){return [];},
+    async updateRun(_id:string,state:Run['state'],output:string,error?:string){finished={...run,state,output,...(error?{error}:{})};return finished;},
+  } satisfies Pick<Store,'searchLexical'|'searchVector'|'getRun'|'claimRun'|'authorizeRun'|'authenticate'|'ownerPrincipals'|'recentContext'|'fetchContext'|'updateRun'>;
+  const service=new AnywhereService({store:store as unknown as Store,embeddings:f.embeddings,agent:{async run(){agentCalled=true;return 'must not run';}}});
+  assert.equal(await service.tick(),true);
+  assert.equal(agentCalled,false);
+  assert.equal(finished?.state,'failed');
+});

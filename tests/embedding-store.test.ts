@@ -39,6 +39,50 @@ async function evidence(texts: string[], owner = admin) {
   return { threadId: binding.threadId, binding, items: await threadItems(owner, binding.threadId) };
 }
 
+test('migration installs 768-dim HNSW and chunk digest indexes and vector search still finds minority-owner hits past 256 foreign vectors', async t => {
+  const idx = await pool.query<{ indexname: string }>(
+    `SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname IN ('embedding_chunks_model_digest_idx','embedding_vectors_768_hnsw_idx') ORDER BY indexname`,
+    [schema],
+  );
+  assert.deepEqual(idx.rows.map(r => r.indexname), ['embedding_chunks_model_digest_idx', 'embedding_vectors_768_hnsw_idx']);
+
+  // Seed 300 closer distinct 768-dim vectors for a foreign owner and 1 vector for a minority owner;
+  // bounded HNSW lookup must still expand/fallback so the minority owner finds its own hit.
+  const minority: Principal = { ownerId: 'minority-owner', subjectId: 'reader', admin: false };
+  const minorityAdmin: Principal = { ...minority, admin: true };
+  const majorityAdmin: Principal = { ownerId: 'majority-owner', subjectId: 'admin', admin: true };
+  const maj = await evidence([], majorityAdmin);
+  const min = await evidence(['minority-needle'], minorityAdmin);
+  t.after(async () => {
+    await pool.query(`DELETE FROM "${schema}".context WHERE thread_id IN ($1,$2)`, [maj.threadId, min.threadId]);
+  });
+  await pool.query(`INSERT INTO "${schema}".context(id,owner_id,thread_id,binding_id,archive_id,ordinal,text,data,fingerprint)
+    SELECT 'maj-'||n,$1,$2,$3,'hnsw-majority',n,'majority '||n,
+      jsonb_build_object('id','maj-'||n,'ownerId',$1::text,'threadId',$2::text,'nativeSessionId',$4::text,'archiveId','hnsw-majority','role','user','text','majority '||n,'occurredAt','2026-10-15T00:00:00.000Z','cut',false,'metadata','{}'::jsonb),
+      'maj-fp-'||n
+    FROM generate_series(1,300) n`,
+  [majorityAdmin.ownerId, maj.threadId, maj.binding.id, maj.binding.nativeSessionId]);
+  await pool.query(`INSERT INTO "${schema}".embedding_indexes(context_id,model,index_version,dimensions,source_digest,source_fingerprint,source_characters,chunk_count)
+    SELECT id,'hnsw-768',$2,768,md5(text),fingerprint,length(text),1 FROM "${schema}".context WHERE thread_id=$1`,
+  [maj.threadId, EMBEDDING_INDEX_VERSION]);
+  await pool.query(`INSERT INTO "${schema}".embedding_vectors(model,digest,dimensions,value)
+    SELECT 'hnsw-768',md5(v::text),768,v FROM generate_series(1,300) n
+    CROSS JOIN LATERAL (SELECT ('[1,'||(n::float/100000.0)::text||repeat(',0',766)||']')::vector AS v) x
+    ON CONFLICT DO NOTHING`);
+  await pool.query(`INSERT INTO "${schema}".embedding_chunks(context_id,model,ordinal,start_character,end_character,dimensions,digest)
+    SELECT 'maj-'||n,'hnsw-768',0,0,10,768,md5(('[1,'||(n::float/100000.0)::text||repeat(',0',766)||']')::vector::text)
+    FROM generate_series(1,300) n`);
+  const minVec = [0, 1, ...Array<number>(766).fill(0)];
+  await store.saveEmbeddingChunks(min.items[0]!.id, 'hnsw-768', [{ ordinal: 0, start: 0, end: 15, vector: minVec }]);
+
+  const query = [1, ...Array<number>(767).fill(0)];
+  const hits = await store.searchVector(minority, query, 'hnsw-768', 4);
+  assert.deepEqual(hits.map(h => h.item.id), [min.items[0]!.id]);
+  // Maximum supported limit (50) must keep hnsw.ef_search within pgvector's 1..1000 bound.
+  const maxLimitHits = await store.searchVector(majorityAdmin, query, 'hnsw-768', 50);
+  assert.equal(maxLimitHits.length, 50);
+});
+
 test('vector ranking materializes scalar scores and fetches wide parent payloads only after its limit', async t => {
   const { threadId, binding } = await evidence([]);
   t.after(async () => {
@@ -99,9 +143,9 @@ test('vector ranking materializes scalar scores and fetches wide parent payloads
     assert.equal(scores?.['Actual Rows'],2,'Score each distinct vector once, not every chunk that repeats it');
     assert.ok(producers.some(node => node['Actual Rows'] === 128 && node !== scores),'Chunks collapse to their parent (128 parents, best score each) before the guards and the wide context join');
     assert.ok(!producers.some(node => node['Actual Rows'] === 2048),'No materialized step carries one row per chunk');
-    const ranked = producers.find(node => node['Node Type'] === 'Limit');
+    const ranked = producers.find(node => node['Subplan Name'] === 'CTE ranked');
     assert.equal(ranked?.['Actual Rows'],8,'Apply the parent limit before any materialized payload fetch');
-    assert.ok(producers.every(node => !nodes(node).some(child => child['Node Type'] === 'Limit') || node === ranked), 'No candidate cap may discard chunks before exact parent ranking');
+    assert.ok(!producers.some(node => node['Subplan Name'] === 'CTE hits' && nodes(node).some(child => child['Node Type'] === 'Limit')), 'No per-chunk limit may discard chunks before parent collapse');
     t.diagnostic(JSON.stringify({ chunks:scores?.['Actual Rows'],scoreWidth:scores?.['Plan Width'],tempWritten:plan['Temp Written Blocks'],parents:ranked?.['Actual Rows'] }));
   } finally { await observed.end(); }
 });
@@ -230,7 +274,7 @@ test('numbered migration applies over an existing 001 schema, retains its digest
     assert.equal('projectIds' in (await pool.query(`SELECT principal FROM ${quoted}.tokens`)).rows[0].principal, false);
     assert.deepEqual((await pool.query(`SELECT consumer,sequence::int AS sequence FROM ${quoted}.cursors`)).rows, [{ consumer: 'desktop', sequence: 4 }], 'A consumer keeps the earliest position it held, so nothing is skipped');
     const rows = (await pool.query(`SELECT version,digest FROM ${quoted}.migrations ORDER BY version`)).rows;
-    assert.deepEqual(rows.map(row=>row.version),[1,2,3,4,5]); assert.equal(rows[0].digest, digest);
+    assert.deepEqual(rows.map(row=>row.version),[1,2,3,4,5,6]); assert.equal(rows[0].digest, digest);
     await pool.query(`UPDATE ${quoted}.migrations SET digest='drift' WHERE version=2`);
     await assert.rejects(migrate(pool, { schema: upgrade }), /Migration 2 checksum differs/);
   } finally { await pool.query(`DROP SCHEMA IF EXISTS ${quoted} CASCADE`); }

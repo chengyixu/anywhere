@@ -397,7 +397,7 @@ class Pipe:
                     # Uploads are never repeated: a rejected or unknown attachment ends this chat.
                     raise PipeError('ATTACHMENT_REJECTED_NEW_CHAT_REQUIRED' if previous['state'] == 'attachment_failed' else 'ATTACHMENT_UNKNOWN_NEW_CHAT_REQUIRED')
             else:
-                if turns and turns[-1]['state'] != 'completed':
+                if turns and turns[-1]['state'] not in ('completed', 'failed', 'cancelled'):
                     raise PipeError('IN_PROGRESS_NEW_CHAT_REQUIRED')
                 if message['parentId'] != (turns[-1]['assistant'] if turns else None):
                     raise PipeError('NEW_CHAT_REQUIRED')

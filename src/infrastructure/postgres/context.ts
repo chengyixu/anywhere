@@ -5,9 +5,13 @@ import { createHash } from 'node:crypto';
 import { EMBEDDING_INDEX_VERSION, EMBEDDING_MAX_CHUNKS } from '../embeddings/index-version.js';
 import { bounded, fail, fingerprint, id, requireVector } from './base.js';
 import { RegistryStore } from './registry.js';
-import { hasCjk, substringPattern } from './lexical-query.js';
+import { hasCjk, hasTrigramKey, substringPattern } from './lexical-query.js';
 
-const RANK_CANDIDATES = 2000;
+const RECENT_LEXICAL_WINDOW = 2000;
+const FALLBACK_OWNER_ITEM_LIMIT = 10000;
+const lexicalCandidateLimit = (limit: number) => Math.min(200, Math.max(limit * 10, 64));
+const vectorCandidateLimit = (limit: number) => Math.min(256, Math.max(limit * 6, 48));
+const vectorHitLimit = (limit: number) => Math.min(1024, Math.max(limit * 32, 512));
 type ContextRow = { data: Omit<ContextItem,'sequence'>; sequence: string; score?: number };
 /** Parsing at the boundary drops keys of earlier document shapes. */
 const item = (row: ContextRow): ContextItem => ContextItemSchema.parse({...row.data,sequence:Number(row.sequence)});
@@ -97,13 +101,46 @@ export class ContextStore extends RegistryStore {
     return this.tx(async c => {
       if (hasCjk(query)) {
         await c.query('SET LOCAL enable_seqscan = off');
+        if (!hasTrigramKey(query)) {
+          // pg_trgm cannot extract a GIN key from 1-2 char CJK patterns without flanking delimiters;
+          // scanning all archived rows would detoast the entire corpus and exceed statement_timeout.
+          const result = await c.query<ContextRow>(`WITH recent_window AS NOT MATERIALIZED (
+            SELECT c.id,c.sequence,c.text FROM context c JOIN resources t ON t.id=c.thread_id
+            WHERE c.owner_id=$1 AND (t.data->>'enabled')::boolean
+            ORDER BY c.sequence DESC LIMIT $4
+          ), matched AS MATERIALIZED (
+            SELECT w.id,w.sequence FROM recent_window w WHERE w.text ILIKE $2 ORDER BY w.sequence DESC LIMIT $3
+          ) SELECT c.data,m.sequence,0::real AS score FROM matched m JOIN context c ON c.id=m.id ORDER BY m.sequence DESC`, [principal.ownerId,substringPattern(query),limit,RECENT_LEXICAL_WINDOW]);
+          return result.rows.map(row=>({item:item(row),score:Number(row.score),methods:['lexical']}));
+        }
         const result = await c.query<ContextRow>(`SELECT c.data,c.sequence,0::real AS score FROM context c JOIN resources t ON t.id=c.thread_id
           WHERE c.owner_id=$1 AND (t.data->>'enabled')::boolean AND c.text ILIKE $2 ORDER BY c.sequence DESC LIMIT $3`, [principal.ownerId,substringPattern(query),limit]);
         return result.rows.map(row=>({item:item(row),score:Number(row.score),methods:['lexical']}));
       }
       const shape = await c.query<{empty:boolean}>(`SELECT numnode(websearch_to_tsquery('simple',$1))=0 OR querytree(websearch_to_tsquery('simple',$1))='T' AS empty`, [query]);
       if (shape.rows[0]!.empty) return [];
+      const candidateLimit = lexicalCandidateLimit(limit);
       await c.query('SET LOCAL enable_seqscan = off');
+      // High-frequency tokens ("0", "the") match tens/hundreds of thousands of rows, causing
+      // full GIN bitmap heap scans to exceed statement_timeout. When the newest window already
+      // contains candidateLimit matches, those are mathematically the exact newest matches.
+      const recent = await c.query<{ id: string }>(`WITH q AS (SELECT websearch_to_tsquery('simple',$1) AS tsq),
+        recent_window AS NOT MATERIALIZED (
+          SELECT c.id,c.sequence,c.search_document FROM context c JOIN resources t ON t.id=c.thread_id
+          WHERE c.owner_id=$2 AND (t.data->>'enabled')::boolean
+          ORDER BY c.sequence DESC LIMIT $4
+        )
+        SELECT w.id FROM recent_window w, q WHERE w.search_document @@ q.tsq
+        ORDER BY w.sequence DESC LIMIT $3`, [query, principal.ownerId, candidateLimit, RECENT_LEXICAL_WINDOW]);
+      if (recent.rows.length >= candidateLimit) {
+        const result = await c.query<ContextRow>(`WITH q AS (SELECT websearch_to_tsquery('simple',$1) AS tsq),
+          ranked AS MATERIALIZED (
+            SELECT c.id,c.sequence,ts_rank_cd(c.search_document,q.tsq) AS score FROM context c, q
+            WHERE c.id = ANY($2::text[])
+            ORDER BY score DESC,c.sequence DESC LIMIT $3
+          ) SELECT c.data,r.sequence,r.score FROM ranked r JOIN context c ON c.id=r.id ORDER BY r.score DESC,r.sequence DESC`, [query, recent.rows.map(row => row.id), limit]);
+        return result.rows.map(row=>({item:item(row),score:Number(row.score),methods:['lexical']}));
+      }
       const result = await c.query<ContextRow>(`WITH q AS (SELECT websearch_to_tsquery('simple',$1) AS tsq),
         candidates AS MATERIALIZED (
           SELECT c.id,c.sequence FROM context c JOIN resources t ON t.id=c.thread_id, q
@@ -112,23 +149,38 @@ export class ContextStore extends RegistryStore {
         ), ranked AS MATERIALIZED (
           SELECT c.id,k.sequence,ts_rank_cd(c.search_document,q.tsq) AS score FROM candidates k JOIN context c ON c.id=k.id, q
           ORDER BY score DESC,k.sequence DESC LIMIT $3
-        ) SELECT c.data,r.sequence,r.score FROM ranked r JOIN context c ON c.id=r.id ORDER BY r.score DESC,r.sequence DESC`, [query,principal.ownerId,limit,RANK_CANDIDATES]);
+        ) SELECT c.data,r.sequence,r.score FROM ranked r JOIN context c ON c.id=r.id ORDER BY r.score DESC,r.sequence DESC`, [query,principal.ownerId,limit,candidateLimit]);
       return result.rows.map(row=>({item:item(row),score:Number(row.score),methods:['lexical']}));
     });
   }
   async searchVector(principal: Principal, vector: number[], model: string, limit: number): Promise<SearchHit[]> {
     requireVector(vector); bounded(limit,50);
+    const vectorLimit = vectorCandidateLimit(limit);
+    const hitLimit = vectorHitLimit(limit);
+    const literal = JSON.stringify(vector);
     return this.tx(async c => {
-      // Score each distinct vector once (chunks repeat boilerplate heavily), collapse chunks to their best score per parent, and only then apply
-      // the scope and freshness guards: this keeps the wide context join to one row per parent and makes the plan independent of work_mem.
-      // Ranking stays exact; materialize scalars, then fetch only the ranked parent payloads.
+      // Score distinct vectors via HNSW top-K for 768-dim Gemma vectors (re-ranked with exact float32 cosine),
+      // collapse chunks to their best score per parent, and fetch wide context payloads only after the final limit.
+      const useHnsw = vector.length === 768;
+      await c.query('SET LOCAL enable_seqscan = off');
+      if (useHnsw) {
+        await c.query("SET LOCAL hnsw.iterative_scan = relaxed_order");
+        await c.query("SELECT set_config('hnsw.ef_search', $1, true)", [String(Math.min(400, Math.max(vectorLimit * 2, 80)))]);
+      }
+      const orderExpr = useHnsw ? '(v.value::halfvec(768)) <=> $4::halfvec(768)' : 'v.value <=> $4::vector';
+      const dimClause = useHnsw ? 'v.dimensions=768' : 'v.dimensions=$3';
       const result = await c.query<ContextRow>(`WITH scores AS MATERIALIZED (
-        SELECT v.digest,1-(v.value <=> $4::vector) AS score FROM embedding_vectors v WHERE v.model=$2 AND v.dimensions=$3
+        SELECT v.digest,1-(v.value <=> $4::vector) AS score FROM embedding_vectors v
+        WHERE v.model=$2 AND ${dimClause}
+        ORDER BY ${orderExpr}
+        LIMIT $7
       ), hits AS MATERIALIZED (
         SELECT e.context_id,max(s.score) AS score FROM scores s JOIN embedding_chunks e ON e.model=$2 AND e.digest=s.digest GROUP BY e.context_id
+      ), bounded_hits AS MATERIALIZED (
+        SELECT context_id,score FROM hits ORDER BY score DESC LIMIT $8
       ), scored AS MATERIALIZED (
         SELECT c.id,c.sequence,h.score
-        FROM hits h JOIN embedding_indexes i ON i.context_id=h.context_id AND i.model=$2
+        FROM bounded_hits h JOIN embedding_indexes i ON i.context_id=h.context_id AND i.model=$2
         JOIN context c ON c.id=h.context_id JOIN resources t ON t.id=c.thread_id
         WHERE c.owner_id=$1 AND (t.data->>'enabled')::boolean AND i.index_version=$6 AND i.source_fingerprint=c.fingerprint
         UNION ALL
@@ -137,7 +189,50 @@ export class ContextStore extends RegistryStore {
         WHERE c.owner_id=$1 AND e.model=$2 AND e.dimensions=$3 AND (t.data->>'enabled')::boolean
           AND NOT EXISTS(SELECT 1 FROM embedding_indexes i WHERE i.context_id=c.id AND i.model=$2)
       ), ranked AS MATERIALIZED (SELECT id,sequence,score FROM scored ORDER BY score DESC,sequence DESC LIMIT $5)
-      SELECT c.data,r.sequence,r.score FROM ranked r JOIN context c ON c.id=r.id ORDER BY r.score DESC,r.sequence DESC`, [principal.ownerId,model,vector.length,JSON.stringify(vector),limit,EMBEDDING_INDEX_VERSION]);
+      SELECT c.data,r.sequence,r.score FROM ranked r JOIN context c ON c.id=r.id ORDER BY r.score DESC,r.sequence DESC`, [principal.ownerId,model,vector.length,literal,limit,EMBEDDING_INDEX_VERSION,vectorLimit,hitLimit]);
+      if (result.rows.length < limit) {
+        // Minority-owner or disabled-thread safeguard: if either top-K vector or parent-hit cap could have
+        // truncated eligible parents, re-score this owner's eligible digests directly when bounded.
+        const capped = await c.query<{ capped: boolean }>(`SELECT
+          (SELECT count(*) FROM (SELECT 1 FROM embedding_vectors WHERE model=$1 AND dimensions=$2 LIMIT $3) x) >= $3
+          OR (SELECT count(*) FROM (SELECT 1 FROM embedding_chunks WHERE model=$1 LIMIT $4) y) >= $4 AS capped`, [model, vector.length, vectorLimit, hitLimit]);
+        if (capped.rows[0]!.capped) {
+          const ownerScope = await c.query<{ n: string }>(`SELECT count(*) AS n FROM (
+            SELECT 1 FROM context c JOIN resources t ON t.id=c.thread_id
+            JOIN embedding_indexes i ON i.context_id=c.id AND i.model=$2 AND i.index_version=$3 AND i.source_fingerprint=c.fingerprint
+            WHERE c.owner_id=$1 AND (t.data->>'enabled')::boolean
+            LIMIT $4
+          ) x`, [principal.ownerId, model, EMBEDDING_INDEX_VERSION, FALLBACK_OWNER_ITEM_LIMIT + 1]);
+          if (Number(ownerScope.rows[0]!.n) > FALLBACK_OWNER_ITEM_LIMIT) {
+            return result.rows.map(row=>({item:item(row),score:Number(row.score),methods:['semantic']}));
+          }
+          const fallback = await c.query<ContextRow>(`WITH owner_digests AS MATERIALIZED (
+            SELECT DISTINCT e.digest
+            FROM context c JOIN resources t ON t.id=c.thread_id
+            JOIN embedding_indexes i ON i.context_id=c.id AND i.model=$2 AND i.index_version=$6 AND i.source_fingerprint=c.fingerprint
+            JOIN embedding_chunks e ON e.context_id=c.id AND e.model=$2
+            WHERE c.owner_id=$1 AND (t.data->>'enabled')::boolean
+          ), scores AS MATERIALIZED (
+            SELECT v.digest,1-(v.value <=> $4::vector) AS score
+            FROM owner_digests d JOIN embedding_vectors v ON v.model=$2 AND v.digest=d.digest
+            WHERE v.dimensions=$3
+          ), hits AS MATERIALIZED (
+            SELECT e.context_id,max(s.score) AS score FROM scores s JOIN embedding_chunks e ON e.model=$2 AND e.digest=s.digest GROUP BY e.context_id
+          ), scored AS MATERIALIZED (
+            SELECT c.id,c.sequence,h.score
+            FROM hits h JOIN embedding_indexes i ON i.context_id=h.context_id AND i.model=$2
+            JOIN context c ON c.id=h.context_id JOIN resources t ON t.id=c.thread_id
+            WHERE c.owner_id=$1 AND (t.data->>'enabled')::boolean AND i.index_version=$6 AND i.source_fingerprint=c.fingerprint
+            UNION ALL
+            SELECT c.id,c.sequence,1-(e.value <=> $4::vector) AS score
+            FROM embeddings e JOIN context c ON c.id=e.context_id JOIN resources t ON t.id=c.thread_id
+            WHERE c.owner_id=$1 AND e.model=$2 AND e.dimensions=$3 AND (t.data->>'enabled')::boolean
+              AND NOT EXISTS(SELECT 1 FROM embedding_indexes i WHERE i.context_id=c.id AND i.model=$2)
+          ), ranked AS MATERIALIZED (SELECT id,sequence,score FROM scored ORDER BY score DESC,sequence DESC LIMIT $5)
+          SELECT c.data,r.sequence,r.score FROM ranked r JOIN context c ON c.id=r.id ORDER BY r.score DESC,r.sequence DESC`, [principal.ownerId,model,vector.length,literal,limit,EMBEDDING_INDEX_VERSION]);
+          return fallback.rows.map(row=>({item:item(row),score:Number(row.score),methods:['semantic']}));
+        }
+      }
       return result.rows.map(row=>({item:item(row),score:Number(row.score),methods:['semantic']}));
     });
   }

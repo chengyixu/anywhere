@@ -761,6 +761,61 @@ class PipeHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('CONFIGURATION', await self.make_pipe().pipe(**self.args()))
         self.assertEqual(self.requests, [])
 
+    async def test_subsequent_turn_succeeds_after_failed_or_cancelled_turn_in_same_chat(self):
+        # Turn 1 completes, Turn 2 fails terminally (RUN_FAILED), Turn 3 must still succeed on the same chat/thread.
+        first = self.args('first question', 'u1', 'a1', None)
+        self.assertEqual(await self.make_pipe().pipe(**first), 'answer for first question')
+        self.behavior = 'failed'
+        second = self.args('0.', 'u2', 'a2', 'a1')
+        second['body']['messages'] = [
+            {'role': 'user', 'content': 'first question'},
+            {'role': 'assistant', 'content': 'answer for first question'},
+            {'role': 'user', 'content': '0.'},
+        ]
+        self.assertIn('RUN_FAILED', await self.make_pipe().pipe(**second))
+        self.behavior = 'complete'
+        third = self.args('next question', 'u3', 'a3', 'a2')
+        third['body']['messages'] = [
+            {'role': 'user', 'content': 'first question'},
+            {'role': 'assistant', 'content': 'answer for first question'},
+            {'role': 'user', 'content': '0.'},
+            {'role': 'assistant', 'content': 'Anywhere [RUN_FAILED].'},
+            {'role': 'user', 'content': 'next question'},
+        ]
+        self.assertEqual(await self.make_pipe().pipe(**third), 'answer for next question')
+        self.assertEqual(len(self.mutations('/api/runs')), 3)
+        self.assertEqual(len({r['threadId'] for r in self.runs}), 1)
+
+        # Cancelling Turn 4 (Stop) must also allow Turn 5 to continue in the same chat.
+        self.streaming.clear()
+        self.behavior = 'wait'
+        fourth = self.args('stopped turn', 'u4', 'a4', 'a3')
+        fourth['body']['messages'] = third['body']['messages'] + [
+            {'role': 'assistant', 'content': 'answer for next question'},
+            {'role': 'user', 'content': 'stopped turn'},
+        ]
+        task = asyncio.create_task(self.make_pipe().pipe(**fourth))
+        await asyncio.wait_for(self.streaming.wait(), 1)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.behavior = 'complete'
+        fifth = self.args('after stop', 'u5', 'a5', 'a4')
+        fifth['body']['messages'] = fourth['body']['messages'] + [
+            {'role': 'assistant', 'content': ''},
+            {'role': 'user', 'content': 'after stop'},
+        ]
+        self.assertEqual(await self.make_pipe().pipe(**fifth), 'answer for after stop')
+
+    async def test_unresolved_reserved_turn_still_blocks_new_turn_with_in_progress(self):
+        self.behavior = 'run-drop-before'
+        first = self.args('uncertain', 'u1', 'a1', None)
+        self.assertIn('RUN_UNKNOWN', await self.make_pipe().pipe(**first))
+        self.behavior = 'complete'
+        second = self.args('follow up', 'u2', 'a2', 'a1')
+        second['body']['messages'] = [{'role': 'user', 'content': 'uncertain'}, {'role': 'assistant', 'content': 'Anywhere [RUN_UNKNOWN].'}, {'role': 'user', 'content': 'follow up'}]
+        self.assertIn('IN_PROGRESS_NEW_CHAT_REQUIRED', await self.make_pipe().pipe(**second))
+
 
 if __name__ == '__main__':
     unittest.main()

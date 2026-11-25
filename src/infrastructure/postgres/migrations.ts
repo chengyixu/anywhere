@@ -12,7 +12,7 @@ export function schemaName(schema = 'anywhere'): string {
 /** Explicit migration admission; callers supply the database and no data is deleted. */
 export async function migrate(pool: Pool, options: { schema?: string } = {}): Promise<void> {
   const schema = schemaName(options.schema);
-  const migrations = await Promise.all(['001-initial.sql', '002-embedding-chunks.sql', '003-social-media.sql', '004-remove-projects.sql', '005-embedding-vectors.sql'].map(async (file, index) => {
+  const migrations = await Promise.all(['001-initial.sql', '002-embedding-chunks.sql', '003-social-media.sql', '004-remove-projects.sql', '005-embedding-vectors.sql', '006-retrieval-indexes.sql'].map(async (file, index) => {
     const sql = (await readFile(new URL(`./${file}`, import.meta.url), 'utf8')).replaceAll('__SCHEMA__', schema);
     return { version: index + 1, sql, digest: createHash('sha256').update(sql).digest('hex') };
   }));

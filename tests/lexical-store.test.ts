@@ -57,10 +57,10 @@ function nodes(plan: Plan): Plan[] { return [plan, ...(plan.Plans ?? []).flatMap
 async function observeSearch(t: TestContext, randomPageCost?: number) {
   const client = await pool.connect();
   const run = client.query.bind(client);
-  const searches: { seqscan: string; plan: Plan; milliseconds: number }[] = [];
+  const searches: { sql: string; seqscan: string; plan: Plan; milliseconds: number }[] = [];
   const original = client.query;
   t.mock.method(client, 'query', (sql: unknown, ...args: unknown[]) => {
-    if (typeof sql !== 'string' || !sql.includes('AS score') || !sql.includes('FROM context')) return Reflect.apply(original, client, [sql, ...args]);
+    if (typeof sql !== 'string' || !sql.includes('FROM context') || sql.startsWith('EXPLAIN')) return Reflect.apply(original, client, [sql, ...args]);
     return (async () => {
       const values = args[0] as unknown[];
       if (randomPageCost !== undefined) await run("SELECT set_config('random_page_cost',$1,true)", [String(randomPageCost)]);
@@ -68,7 +68,7 @@ async function observeSearch(t: TestContext, randomPageCost?: number) {
       const explained = await run(`EXPLAIN (VERBOSE, FORMAT JSON) ${sql}`, values);
       const start = performance.now();
       try { return await run(sql, values); }
-      finally { searches.push({ seqscan: setting.rows[0].enable_seqscan, plan: explained.rows[0]['QUERY PLAN'][0].Plan, milliseconds: performance.now() - start }); }
+      finally { searches.push({ sql, seqscan: setting.rows[0].enable_seqscan, plan: explained.rows[0]['QUERY PLAN'][0].Plan, milliseconds: performance.now() - start }); }
     })();
   });
   client.release();
@@ -166,7 +166,9 @@ test('lexical ranking fetches payloads only after all matching candidates are ra
   assert.deepEqual(hits.map(hit => hit.item.id), [64, 62, 60, 59, 58, 57, 56, 55].map(index => ids[index]), 'Rank all candidates by score and then sequence, without an earlier candidate window');
   assert.ok(hits.every(hit => adjacent.includes(hit.item.id)), 'Loosely separated terms rank below adjacent ones');
   assert.ok(hits.every(hit => hit.score === hits[0]!.score));
-  const planNodes = nodes(searches[0]!.plan);
+  const ranking = searches.find(search => search.sql.includes('AS score'));
+  assert.ok(ranking, 'Ranking statement must execute');
+  const planNodes = nodes(ranking.plan);
   const ranked = planNodes.find(node => node['Subplan Name']?.startsWith('CTE '));
   assert.ok(ranked, 'Ranked IDs must be materialized before payload fetch');
   assert.ok(!nodes(ranked).some(node => node.Output?.some(value => /\bc\.data\b/.test(value))), 'No context payload may enter the ranking plan');
@@ -195,12 +197,13 @@ test('lexical planner preference is local to its transaction on commit and rollb
   const baseline = await pool.query('SHOW enable_seqscan');
   assert.equal(baseline.rows[0].enable_seqscan, 'on');
   await store.searchLexical(reader, 'transactionprobe', 8);
-  assert.equal(searches[0]?.seqscan, 'off', 'Lexical query must avoid the TOAST-blind sequential-scan cost estimate');
+  const afterCommit = searches.length;
+  assert.ok(afterCommit >= 1 && searches.every(search => search.seqscan === 'off'), 'Lexical query must avoid the TOAST-blind sequential-scan cost estimate');
   assert.equal((await pool.query('SHOW enable_seqscan')).rows[0].enable_seqscan, 'on', 'Do not leak planner preference through the pool after commit');
 
   await pool.query(`UPDATE "${schema}".resources SET data=jsonb_set(data,'{enabled}','"invalid boolean"') WHERE id=$1`, [threadId]);
   await assert.rejects(store.searchLexical(reader, 'transactionprobe', 8), (e: unknown) => (e as { code?: string }).code === '22P02');
-  assert.equal(searches[1]?.seqscan, 'off');
+  assert.ok(searches.length > afterCommit && searches.slice(afterCommit).every(search => search.seqscan === 'off'));
   assert.equal((await pool.query('SHOW enable_seqscan')).rows[0].enable_seqscan, 'on', 'Do not leak planner preference through the pool after rollback');
   await pool.query(`UPDATE "${schema}".resources SET data=jsonb_set(data,'{enabled}','true') WHERE id=$1`, [threadId]);
   await pool.query('SET enable_seqscan = off');
@@ -239,9 +242,11 @@ test('long-text word query uses the full-text index instead of a context sequent
   // The oldest row is the worst case for a newest-first scan.
   const hits = await store.searchLexical(reader, 'longneedle', 8);
   assert.deepEqual(hits.map(hit => hit.item.id), ['long-1']);
-  const planNodes = plansOf(searches[0]!);
-  t.diagnostic(JSON.stringify({ seqscan: searches[0]!.seqscan, milliseconds: searches[0]!.milliseconds, scans: scansOf(planNodes) }));
-  assert.ok(!planNodes.some(node => node['Relation Name'] === 'context' && node['Node Type'] === 'Seq Scan'), 'Do not scan and decompress every archived context text');
+  const allNodes = searches.flatMap(plansOf);
+  const ranking = searches.find(search => search.sql.includes('AS score'))!;
+  const planNodes = plansOf(ranking);
+  t.diagnostic(JSON.stringify({ seqscan: ranking.seqscan, milliseconds: ranking.milliseconds, scans: scansOf(allNodes) }));
+  assert.ok(!allNodes.some(node => node['Relation Name'] === 'context' && node['Node Type'] === 'Seq Scan'), 'Do not scan and decompress every archived context text');
   assert.ok(planNodes.some(node => node['Index Name'] === 'context_search_document_idx'));
 });
 
@@ -253,4 +258,30 @@ test('long-text CJK substring query does not sequentially scan and decompress ev
   const planNodes = plansOf(searches[0]!);
   t.diagnostic(JSON.stringify({ seqscan: searches[0]!.seqscan, milliseconds: searches[0]!.milliseconds, scans: scansOf(planNodes) }));
   assert.ok(!planNodes.some(node => node['Relation Name'] === 'context' && node['Node Type'] === 'Seq Scan'), 'Do not scan and decompress every archived context text');
+});
+
+test('high-frequency token query matches newest candidates without scanning every matching heap row', async t => {
+  await longTextFixture();
+  const searches = await observeSearch(t, 100);
+  // "unrelated" appears in all 25,000 rows, mimicking high-frequency tokens like "0." or "the".
+  const hits = await store.searchLexical(reader, 'unrelated', 8);
+  assert.equal(hits.length, 8);
+  assert.ok(hits.every(hit => Number(hit.item.id.replace('long-', '')) > 23000), 'High-frequency token must come from the newest window');
+  const allNodes = searches.flatMap(plansOf);
+  t.diagnostic(JSON.stringify({ queries: searches.map(s => ({ ms: s.milliseconds, scans: scansOf(plansOf(s)) })) }));
+  assert.ok(!allNodes.some(node => node['Relation Name'] === 'context' && node['Node Type'] === 'Seq Scan'), 'Never seq-scan context');
+  assert.ok(!allNodes.some(node => node['Index Name'] === 'context_search_document_idx'), 'High-frequency query must resolve from recent window without full GIN bitmap heap scan');
+});
+
+test('short non-trigram CJK query stays bounded to the recent window without scanning all archived rows', async t => {
+  await longTextFixture();
+  const searches = await observeSearch(t, 100);
+  // 1-2 char CJK patterns ("嗯", "菠萝") produce no pg_trgm GIN key; without a window bound Postgres scans every row.
+  const miss = await store.searchLexical(reader, '菠萝', 8);
+  assert.deepEqual(miss, []);
+  const hit = await store.searchLexical(reader, '短语', 8);
+  assert.deepEqual(hit.map(item => item.item.id), ['long-25000']);
+  const allNodes = searches.flatMap(plansOf);
+  assert.ok(!allNodes.some(node => node['Relation Name'] === 'context' && node['Node Type'] === 'Seq Scan'), 'Never seq-scan context');
+  assert.ok(searches.every(search => search.sql.includes('recent_window')), 'Non-trigram CJK queries must use the bounded recent window');
 });

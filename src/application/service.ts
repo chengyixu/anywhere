@@ -147,8 +147,21 @@ export class AnywhereService {
   }
   private async prepareMemory(run:Run):Promise<NonNullable<AgentTools['preparedMemory']>>{
     const p=await this.memoryPrincipal(run);
-    const results=await this.search(p,{query:run.input.slice(0,4000),limit:8,mode:'hybrid'});
-    const recent=await this.store.recentContext(p,8);
+    let results:SearchResult;
+    try{
+      results=await this.search(p,{query:run.input.slice(0,4000),limit:8,mode:'hybrid'});
+    }catch(error){
+      if(error instanceof AppError&&error.status>=400&&error.status<500)throw error;
+      results={hits:[],semantic:'unavailable',notice:'Core memory search was temporarily unavailable for this turn; continuing without search hits.'};
+    }
+    let recent:ContextItem[];
+    try{
+      recent=await this.store.recentContext(p,8);
+    }catch(error){
+      if(error instanceof AppError&&error.status>=400&&error.status<500)throw error;
+      recent=[];
+      results={...results,notice:[results.notice,'Recent memory context was temporarily unavailable for this turn.'].filter(Boolean).join(' ')};
+    }
     const ids=new Set<string>(),bodies=new Set<string>();
     const distinct=(values:ContextItem[])=>values.filter(item=>{
       const body=hash(JSON.stringify([item.role,item.text]));
@@ -156,7 +169,13 @@ export class AnywhereService {
       ids.add(item.id);bodies.add(body);return true;
     });
     const windows:ContextItem[][]=[];
-    for(const hit of results.hits)windows.push(await this.store.fetchContext(p,hit.item.id,1));
+    for(const hit of results.hits){
+      try{windows.push(await this.store.fetchContext(p,hit.item.id,1));}
+      catch(error){
+        if(error instanceof AppError&&error.status>=400&&error.status<500)throw error;
+        windows.push([hit.item]);
+      }
+    }
     const centers=distinct(results.hits.map((hit,index)=>windows[index]!.find(item=>item.id===hit.item.id)??hit.item));
     const fresh=distinct(recent);
     const neighbors=distinct(windows.flat());
