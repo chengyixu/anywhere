@@ -1,6 +1,6 @@
 # Anywhere
 
-Shared conversation and recall across native agents, web, iOS, Telegram and WeChat, with one cloud core. The deployed core/web is https://anywhere.example.com on the selected your server server; it runs independently of the Mac. Hosted Pi uses the configured Magpie provider. Native agents keep their own harness/session/files; Anywhere ingests every central gateway session into its own thread rather than uploading the same transcript from every machine.
+Shared conversation and recall across native agents, web, iOS, Telegram and WeChat, with one cloud core. The deployed core/web is https://anywhere.example.com on the selected your server server; it runs independently of the Mac. Hosted Pi uses the configured Magpie provider. Native agents keep their own harness/session/files; Anywhere ingests every central gateway session into its own thread rather than uploading the same transcript from every machine. Read [how Anywhere shares context across every agent through Magpie](docs/magpie-context-sharing.md).
 
 ## Open WebUI
 

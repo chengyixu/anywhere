@@ -22,3 +22,13 @@ ios/.verification.log
 ios/.ui-test.log
 ios/.ui-retry.log
 ios/.native-launch.png
+
+# Local operational verification artifacts
+.activate-*.log
+.verify-*.log
+.build-*.log
+.browser-*.log
+.wechat-*.log
+.skills-*.json
+diag-*.bak
+ios/.verify-device-build/
