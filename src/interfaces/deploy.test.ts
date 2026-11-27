@@ -7,22 +7,6 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const exec=promisify(execFile);
 
-test('your server deployment keeps services on selected loopback ports with bounded resources and no gateway mounts',async()=>{
- const compose=new URL('../../deploy/compose.selfhost.yaml',import.meta.url).pathname;
- const result=await exec(process.env.ANYWHERE_COMPOSE_BIN??'docker-compose',['-f',compose,'config','--no-env-resolution','--format','json']);
- const {services}=JSON.parse(result.stdout),{core,database,embeddings}=services;
- assert.equal(core.network_mode,'host');assert.equal(core.environment.ANYWHERE_HOST,'127.0.0.1');assert.equal(core.environment.ANYWHERE_WEB_ROOT,'/app/web/dist');
- assert.equal(database.ports[0].host_ip,'127.0.0.1');assert.equal(database.ports[0].published,'5488');
- assert.equal(embeddings.command[embeddings.command.indexOf('--host')+1],'127.0.0.1');assert.equal(embeddings.command[embeddings.command.indexOf('--port')+1],'4890');assert.ok(embeddings.command.includes('--api-key-file'));assert.ok(embeddings.command.includes('--no-webui'));
- assert.ok(embeddings.healthcheck.test.includes('http://127.0.0.1:4890/health'));
- for(const service of Object.values(services) as Array<{image:string;mem_limit:string;cpus:number;restart:string;volumes:Array<{source:string}>}>){
-  assert.ok(service.mem_limit);assert.ok(service.cpus>0);assert.equal(service.restart,'unless-stopped');
-  assert.ok(service.volumes.every(v=>!v.source.includes('magpie')&&!v.source.includes('docker.sock')));
- }
- assert.match(database.image,/@sha256:[a-f0-9]{64}$/);assert.match(embeddings.image,/@sha256:[a-f0-9]{64}$/);
- assert.notEqual(core.env_file[0].path,database.env_file[0].path);
-});
-
 test('deployment uses separate secret environments, explicit image pins, private networking and the actual web bundle',async()=>{
  const root=await mkdtemp(join(tmpdir(),'anywhere-deploy-'));
  try{

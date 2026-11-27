@@ -16,13 +16,13 @@ import sys
 import tempfile
 import uuid
 
-ISSUER = 'https://identity.example.com/api/auth'
+ISSUER = os.environ.get('OIDC_ISSUER', 'https://identity.example.com/api/auth')
 DISCOVERY = ISSUER + '/.well-known/openid-configuration'
-ORIGIN = 'https://openwebui.example.com'
+ORIGIN = os.environ.get('OPENWEBUI_PUBLIC_ORIGIN', 'https://openwebui.example.com')
 CALLBACK = ORIGIN + '/oauth/oidc/login/callback'
 IMAGE = 'ghcr.io/open-webui/open-webui:v0.12.4@sha256:c5354e4a8e83ae6e0c75521c494e7ca0e66ccd88421dcd625d618518cab181f1'
 PROJECT = 'anywhere-openwebui'
-OWNER = 'openwebui-anywhere-20261028'
+OWNER = os.environ.get('OPENWEBUI_DEPLOYMENT_MARKER', 'openwebui-anywhere-1')
 RELEASE_NAME = r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}'
 SSO_ENV = {
     'ENABLE_PERSISTENT_CONFIG': 'false', 'ENABLE_OAUTH_PERSISTENT_CONFIG': 'false',
@@ -157,7 +157,7 @@ def deployment(root):
     service = compose['services']['openwebui']
     if service.get('image') != IMAGE or service.get('platform') != 'linux/amd64':
         raise ValueError('Existing pinned official image required')
-    if service.get('network_mode') != 'host' or service.get('environment', {}).get('WEBUI_URL') != ORIGIN or service['environment'].get('CORS_ALLOW_ORIGIN') != ORIGIN:
+    if service.get('network_mode') != 'host' or service.get('environment', {}).get('WEBUI_URL') not in (ORIGIN, '${WEBUI_URL:-' + ORIGIN + '}') or service['environment'].get('CORS_ALLOW_ORIGIN') not in (ORIGIN, '${WEBUI_URL:-' + ORIGIN + '}'):
         raise ValueError('Existing approved origin and networking required')
     raw_env = [{'path': '${OPENWEBUI_PRIVATE_ENV:-/opt/openwebui/private/private.env}', 'format': 'raw'}]
     absolute_env = [{'path': str(root / 'private/private.env'), 'format': 'raw'}]

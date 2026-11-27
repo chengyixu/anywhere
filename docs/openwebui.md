@@ -1,58 +1,108 @@
 # Open WebUI with Anywhere
 
-Open https://openwebui.example.com. This is the official Open WebUI0.12.4 application on your server, with the Anywhere integration installed through its supported Function API.
+Official Open WebUI with the Anywhere integration installed through its
+supported Function API. Deploy the pinned image from `deploy/openwebui/`,
+serve it at your own origin, and connect it to your Anywhere core.
 
-## Access
+## Access and accounts
 
-Choose **Continue with Nexora** and use the existing Nexora account at https://identity.example.com. Open WebUI passes `prompt=select_account` (`OAUTH_AUTHORIZE_PARAMS={"prompt":"select_account"}`), so an active Nexora browser session shows Nexora's account chooser (**Continue as …** in one click, or **Use another account** to switch accounts without getting trapped on a wrong-account 403). Open WebUI's separate password authentication and password form are disabled; the old `owner@openwebui.local` bootstrap login is retired. No Nexora password was copied or changed. The existing Chrome task group `Open WebUI Anywhere` is signed in through Nexora. Public signup and automatic email merging are disabled; only the explicitly linked account can call the bridge.
+Connect Open WebUI to your OIDC identity provider. The reference deployment
+uses Nexora Identity. Open WebUI passes `prompt=select_account`
+(`OAUTH_AUTHORIZE_PARAMS={"prompt":"select_account"}`), so an active identity
+session shows the provider's account chooser (**Continue as …** in one click,
+or **Use another account** to switch accounts without getting trapped on a
+wrong-account 403). Password authentication, password forms and public signup
+stay disabled; automatic email merging stays disabled. One explicitly linked
+account can call the bridge: the deployment links your provider's exact
+issuer/subject to the original Open WebUI UUID, so chats, the admin role and
+Anywhere mappings remain attached to that UUID. Signed profile claims update
+display name/email only after the subject link matches. Signing out of Open
+WebUI is application-local and keeps the central identity session active.
 
-The migration links Nexora's exact issuer/subject to the original Open WebUI UUID. Chats, the existing admin role and Anywhere mappings remain attached to that same UUID. Signed profile claims update display name/email only after the subject link matches. Unverified email is never used to join accounts. Signing out of Open WebUI is application-local and keeps the central Nexora session active. Protected historical bootstrap material remains only for explicit paired rollback, never normal sign-in.
+Select **Anywhere / Discuss** for memory-backed conversation, or
+**Anywhere / Work** for hosted Pi execution. Both use Anywhere's memory and
+your Magpie inference configuration. Work executes on the server without
+requiring any client machine to stay connected. The adapter forwards the new
+raw user turn once into a retained Anywhere thread, rather than replaying the
+entire Open WebUI history.
 
-Select **Anywhere / Discuss** for memory-backed conversation, or **Anywhere / Work** for hosted Pi execution. Both use Anywhere's existing memory and Magpie inference configuration. Work executes on the existing server without requiring the Mac to remain connected. The adapter forwards the new raw user turn once into a retained Anywhere thread, rather than replaying the entire Open WebUI history.
+For iPhone, open your HTTPS origin in Safari and use Share → Add to Home
+Screen. On Mac, use the browser or install the web app. The shipped manifest
+uses standalone display mode; no separate native iOS/Mac application is
+built or installed.
 
-For iPhone, open the HTTPS site in Safari and use Share → Add to Home Screen. On Mac, use the browser or install the web app. The shipped manifest uses standalone display mode. This is a PWA deployment; no separate native iOS/Mac application was built or installed.
+## Voice
 
-## Voice and current acceptance boundary
+A visible native switch beside the composer and inside the listening panel
+selects **Phone call** or **I speak → text**. Mode selection never opens the
+microphone. Press **Start listening** to begin and **Stop listening** to end
+capture. The mode defaults to text on a full reload.
 
-A visible native switch beside the composer and inside the listening panel selects **Phone call** or **I speak → text**. Mode selection never opens the microphone. Press **Start listening** to begin and **Stop listening** to end capture. The mode defaults to text on a full reload.
+- **Phone call:** continuous native silence detection/transcription and
+  spoken assistant replies.
+- **I speak → text:** continuous speech input with pure-text assistant
+  replies; speaking during a generated response queues another turn instead
+  of interrupting it. The separately labeled one-shot dictation control can
+  insert speech into a draft whenever needed.
 
-- **Phone call:** continuous native silence detection/transcription and spoken assistant replies.
-- **I speak → text:** continuous speech input with pure-text assistant replies; speaking during a generated response queues another turn instead of interrupting it. The separately labeled one-shot dictation control can insert speech into a draft whenever needed.
+Both modes use server speech-to-text through loopback Magpie
+(`volcengine-sauc/seed-asr-2.0-duration`, Volcengine Seed ASR 2.0). Phone call
+speaks through the server speech engine behind a loopback TTS adapter
+(`deploy/openwebui/tts_adapter.py`, run by `anywhere-openwebui-tts.service`).
+The stock call overlay keeps its two-second end-of-speech silence gate; empty
+transcriptions are not sent to the chat. Server STT keeps
+`BYPASS_PYDUB_PREPROCESSING=false` so iPhone/Safari `audio/mp4` (AAC)
+recordings transcode before ASR.
 
-Both modes use server speech-to-text through loopback Magpie (`volcengine-sauc/seed-asr-2.0-duration`, Volcengine Seed ASR 2.0) and Open WebUI's native capture/chat flow. Phone call speaks through the server speech engine (Volcengine Doubao TTS 2.0 behind a loopback adapter; see below), which reads Chinese and English naturally. Changing mode while listening preserves capture, cancels current/pending playback, and invalidates stale speech; switching back voices only future responses. Selecting Stop while microphone permission is pending prevents late permission results from reopening capture. Global automatic read-aloud outside listening is suppressed; explicit manual Read Aloud remains available.
+## Verified behavior
 
-Corrected 2026-10-29: Phone call replies in Chinese, Japanese or Korean were silent on Mac Chrome because the native call overlay gave them to the default English voice (Samantha), which ends in about 110 ms with no sound while reporting a normal utterance end. The call overlay now sets the utterance language and prefers an installed matching voice (`chooseSpeechVoice`). On the user's Chrome the same Chinese reply measured 110 ms before and 2.8 s with `zh-CN` Eddy after. Start/end events alone are not evidence of audible speech; the harness now also requires at least 400 ms of speech. End-to-end preview and public HTTPS tests fed synthetic audio through the native recorder, real deployed ASR and Anywhere backend: text mode emitted no speech; Phone call completed native speech playback with utterance start/end and no error. Each test observed two real transcriptions and two real chat completions. The selected controls remained visible at390px with no horizontal overflow. Synthetic input bypassed this machine's stalled native microphone harness; it did not replace ASR or TTS. The user reports real microphone transcription works. No microphone permission was auto-granted, and no iPhone device, locked-screen/background calling or human-audible output acceptance is claimed. Existing tabs require a full reload to load the new frontend.
-
-Server speech, 2026-10-29: the user judged the browser voice not good enough. Release `voice-tts-volcengine-20261029` selects Open WebUI's native OpenAI-compatible TTS engine (`AUDIO_TTS_ENGINE=openai`, base URL `http://127.0.0.1:4881/v1`, model `tts-1`, voice `zh_female_xiaohe_uranus_bigtts`). `deploy/openwebui/tts_adapter.py`, run by `anywhere-openwebui-tts.service`, translates each `/v1/audio/speech` request into the Volcengine v3 `seed-tts-2.0` call and returns one mp3. The service is loopback-only (`127.0.0.1:4881`), authenticates Open WebUI with a generated bearer token, and reads the Volcengine API key and that token only through systemd credentials from mode-0600 files in `/opt/openwebui/private/`. Upstream failures surface only the fixed code `TTS_UPSTREAM`. Billing is postpaid at about ¥0.0003 per character on the owner's funded Volcengine account. Direct checks through the signed-in Open WebUI session returned `audio/mpeg` for a Chinese sentence (3.6 s of audio) and an English sentence (2.8 s) in about 1.7 s each; the headless harness (`scripts/verify-openwebui-modes.mjs`) now proves Phone call plays server audio (1.6 s blob audio ended, one speech response) while text mode requests none. Each sentence is synthesized after the reply arrives, so expect roughly a second or two before the first sentence. This is not a human-audible acceptance on the user's Chrome, and the voice list is limited to ids the account is granted (`zh_female_vv_uranus_bigtts` returned 403). Rollback: run the paired snapshot restore for `pre-voice-tts-volcengine-20261029` (or repoint `current` to `voice-modes-lang-20261029`) and recreate; browser speech returns because the environment declares no engine there. Stopping the adapter alone makes spoken replies fail with a toast, not fall back.
-
-Server transcription (ASR), 2026-11-25: built-in CPU Whisper `base` took 2.9–3.8 s on short bilingual utterances and 19.6 s with repetition hallucinations on an 8.4 s Chinese clip. Release `voice-stt-volcengine-20261125` switches Open WebUI's native OpenAI-compatible STT engine (`AUDIO_STT_ENGINE=openai`, base URL `http://127.0.0.1:3425/v1`, model `volcengine-sauc/seed-asr-2.0-duration`) to loopback Magpie's `volcengine-sauc` plugin, authenticated by a dedicated `openwebui-stt` gateway key scoped only to that model in mode-0600 `/opt/openwebui/private/stt.env`. The plugin defaults to Volcengine SAUC v3 `bigmodel_nostream` (`volc.seedasr.sauc.duration`, since `volc.bigasr.sauc.duration` 1.0 is not granted on this key) with standby WebSocket pre-warming and auto language detection. `BYPASS_PYDUB_PREPROCESSING` remains `false` so iPhone/Safari `audio/mp4` (AAC) recordings—observed in ~21% of cached user recordings—continue transcoding cleanly before SAUC. Direct verification through the live container's `transcribe()` path measured 1.08 s warm (1.67 s cold) for 1.0 s Chinese WebM, 1.52 s for 4.9 s mixed ZH/EN WebM, 1.65 s for 2.6 s English WAV, 1.78 s for the 8.4 s Chinese clip (down from 19.63 s, 11.1× faster), 1.81 s for 48 kHz AAC MP4, and clean empty `""` for 1.0 s silence. Frontend end-of-speech silence detection in `CallOverlay.svelte` remains upstream's 2000 ms. Rollback: run the paired snapshot restore for `pre-voice-stt-volcengine-20261125` (or repoint `current` to `composer-enter-20261117`) and recreate; local base Whisper returns automatically.
-
-## Verified target behavior
-
-- HTTPS, authenticated owner access, disabled signup, secure response headers, health/readiness and the two Anywhere model choices.
-- Real Chrome Discuss returned `Anywhere integration ready.` through retained Anywhere run `a10d3487-e61c-4b3b-88ab-1d9796b15bb2`.
-- Work created and read `openwebui-acceptance.txt` containing `voice-ready-20261028`; a later turn read the same file after service restart.
-- A fresh Discuss chat retrieved the earlier Work contents through retained native Pi evidence and cited its exact session identity, without running commands.
-- Saved chats, owner login, bridge mappings and working-directory continuity survived restart.
-- Nexora SSO completed twice in the real browser. The OIDC issuer, subject and client audience matched; exactly one Open WebUI user remained with the same UUID/admin role/chat ownership. The old password endpoint returns403. A post-SSO Anywhere turn returned `Nexora unified login ready.`.
-- Live browser Stop cancelled run `64627d1e-0b37-4f33-b125-2e9d946cb8e8`; exactly one matching run existed afterward.
-- Target source hashes matched the reviewed release; private secret/mapping files remained0600. Open WebUI reports healthy with `unless-stopped` restart policy; existing Anywhere dependencies remain ready.
-- A stopped-service snapshot's110manifest files restored into an isolated directory, with both `webui.db` and `mappings.sqlite3` passing integrity checks. A read-only probe created empty WAL/SHM sidecars in the original inspected backup; the verified restore copy contains precisely the original manifest members with unchanged bytes.
+- HTTPS, authenticated owner access, disabled signup, secure response
+  headers, health/readiness and the two Anywhere model choices.
+- Real browser Discuss and Work runs, retained memory recall across fresh
+  chats with exact session citation, and cancellation.
+- OIDC sign-in with an exact issuer/subject link; one Open WebUI user
+  remains with the same UUID/admin role/chat ownership.
+- Saved chats, owner login, bridge mappings and working-directory continuity
+  across restarts; stopped-service snapshot restore with SQLite integrity.
+- Voice-mode switching, server ASR on WebM/WAV/AAC samples and server TTS
+  playback, verified through the live bridge without claiming human-audible
+  or iPhone device acceptance.
 
 ## Release and operations
 
-Open WebUI: `/opt/openwebui/releases/pipe-failed-turn-recovery-20261125`, selected by `/opt/openwebui/current` (same eight-file frontend as `composer-enter-20261117`, updated `anywhere_pipe.py` allowing subsequent turns after a terminal `failed`/`cancelled` turn, with Compose configured for loopback Magpie Seed ASR 2.0 STT via `private/stt.env` and `OAUTH_AUTHORIZE_PARAMS={"prompt":"select_account"}`). An eight-file native Svelte patch adds the explicit voice-mode selector, the phone listening dock and the composer Enter fix (Enter with Select All no longer throws a ProseMirror `RangeError`). Its provenance, exact source checksums and reproducible patch live in `integrations/openwebui/voice-ui/`. The compiled frontend is mounted read-only at `/app/build`; the official backend image below remains unchanged. Official Pyodide assets are preserved from that exact image rather than replaced by local build preparation. The OIDC client uses an exact registered callback, authorization code + S256 PKCE and public client authentication `none`; no client secret is copied. Discovery is explicitly configured at `https://identity.example.com/api/auth/.well-known/openid-configuration`. The existing Nexora identity service was used without changing its source, credentials or provider settings. Official Linux amd64 image:
+Open WebUI releases live under `/opt/openwebui/releases/` and are selected by
+`/opt/openwebui/current`. The pinned official image is
 
 `ghcr.io/open-webui/open-webui:v0.12.4@sha256:c5354e4a8e83ae6e0c75521c494e7ca0e66ccd88421dcd625d618518cab181f1`
 
-The service binds loopback4880 and the dedicated nginx site provides HTTPS, WebSocket upgrades and unbuffered SSE. Data, stable session key, owner mapping and canonical schemas remain outside releases. The image's embedded Whisper cache was copied before mounting persistent data. Declared limits:3GiB RAM,2CPUs,512PIDs and three10MiB log files. Magpie/provider configuration was preserved.
+The service binds loopback `4880` and the dedicated nginx site provides
+HTTPS, WebSocket upgrades and unbuffered SSE. Data, stable session key, owner
+mapping and canonical schemas remain outside releases. The image's embedded
+Whisper cache is copied before mounting persistent data. Declared limits:
+3 GiB RAM, 2 CPUs, 512 PIDs and three 10 MiB log files. Magpie/provider
+configuration is preserved.
 
-The narrowly scoped Anywhere core release is `/opt/anywhere/releases/openwebui-cancel-20261028`. It preserves the prior native deployment and changes only five inspected modules for cancellation and exact request recovery. The runner receives only the provider-dispatch Stop guard; earlier local context-sizing/suppression work is outside this deployment. The original fenced activation helper waited for idle work, selected the new release and verified all four dependencies. Source/exact-payload tests and target hashes are separate evidence.
+The frontend patch adds the voice-mode selector, the phone listening dock and
+the composer Enter fix; its provenance, exact source checksums and
+reproducible patch live in `integrations/openwebui/voice-ui/`. The compiled
+frontend is mounted read-only at `/app/build`; the official backend image is
+unchanged. The OIDC client uses an exact registered callback, authorization
+code + S256 PKCE and public client authentication `none`; no client secret is
+copied. Discovery is configured at your identity provider's
+`/.well-known/openid-configuration`.
 
-Restorable backup copy: `/opt/openwebui/backups/pre-final-manifest-copy-20261029`. Isolated restored state: `/opt/openwebui/backups/isolated-restore-verified-20261029`. The deployment retains the initial release and original snapshot. Follow `deploy/openwebui/README.md` for explicit stopped-service backup/restore, paired release selection and container recreation. No recurring backup schedule, off-host copy, host reboot recovery or cross-version database rollback has been established.
+Follow `deploy/openwebui/README.md` for explicit stopped-service
+backup/restore, paired release selection and container recreation. No
+recurring backup schedule, off-host copy, host reboot recovery or
+cross-version database rollback is included.
 
 ## Direct verification
 
-`npm run verify` includes `scripts/verify-openwebui.sh`. Prepare a Python environment from `integrations/openwebui/requirements-test.txt` using an already installed Python and set `ANYWHERE_OPENWEBUI_PYTHON`, or use the repository root `.venv`. No Python/runtime download occurs in the verification command.
-
-Final direct gate passed402unit tests,146PostgreSQL integration tests with4explicit skips,31web tests,34Pipe tests,33deployment/SSO tests,8existing Python tests and79Swift tests. The new tests reproduce lost-response recovery after500runs, cross-user denial, canonical schema validation, whitespace history, cancellation/completion races, safe Whisper-cache backup links and real nginx header inheritance. A clean copied source run passed the52Python tests; independent exact core-payload verification passed80tests. The installed architecture Map resolved the new integration sector and zero context findings. No CI, Git commit or push was used.
+`npm run verify` includes `scripts/verify-openwebui.sh`. Prepare a Python
+environment from `integrations/openwebui/requirements-test.txt` using an
+already installed Python and set `ANYWHERE_OPENWEBUI_PYTHON`, or use the
+repository root `.venv`. No Python/runtime download occurs in the
+verification command. The direct gate covers unit, integration, web, Pipe,
+deployment/SSO and Swift tests, including lost-response recovery, cross-user
+denial, canonical schema validation, cancellation/completion races, safe
+Whisper-cache backup links and nginx header inheritance.

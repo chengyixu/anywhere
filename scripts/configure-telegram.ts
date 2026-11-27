@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {writeFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
 import {AnywhereClient} from '../src/client/index.js';
 import {loadClientConfig} from '../src/client/config.js';
 import {ResourceSchema} from '../src/contracts/index.js';
 
-const workspace='/home/you/nexora/internal/operation/workspaces/anywhere';
+const workspace=process.env.ANYWHERE_WORKSPACE??resolve(new URL('../state',import.meta.url).pathname);
 const connectionId='f3a11758-d45b-4f5b-97dd-91aa026b1727';
 const config={...await loadClientConfig(process.env,`${workspace}/state/cloud-client.json`),baseUrl:'http://127.0.0.1:14875'};
 const client=new AnywhereClient(config);

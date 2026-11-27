@@ -10,7 +10,7 @@ pane=${ANYWHERE_CORE_PANE:?Set the inspected dedicated Herdr pane ID}
 test -d "$release/dist"
 test ! -e "$backup"
 mkdir -m 700 "$backup"
-cp -p "$old/deploy/compose.selfhost.yaml" "$backup/compose.yaml"
+cp -p "$old/deploy/compose.yaml" "$backup/compose.yaml"
 printf '%s\n' "$old" > "$backup/previous-release.txt"
 rollback(){
  "$root/bin/herdr" --session anywhere pane send-keys "$pane" ctrl+c >/dev/null 2>&1 || true

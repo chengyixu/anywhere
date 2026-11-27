@@ -44,7 +44,7 @@ class DeploymentContracts(unittest.TestCase):
         self.assertEqual(env["WHISPER_MODEL"], "base")
         self.assertEqual(env["AUDIO_STT_ENGINE"], "")
         self.assertEqual(env["AUDIO_TTS_ENGINE"], "")
-        self.assertEqual(env['CORS_ALLOW_ORIGIN'], 'https://openwebui.example.com')
+        self.assertEqual(env['CORS_ALLOW_ORIGIN'], '${WEBUI_URL:-https://openwebui.example.com}')
         self.assertEqual(env['ENABLE_VOICE_MODE_PROMPT'], 'false')
         self.assertEqual(env['ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS'], 'false')
         self.assertEqual(service['pids_limit'], 512)
@@ -64,7 +64,7 @@ class DeploymentContracts(unittest.TestCase):
 
     def test_nginx_has_streaming_websocket_and_separate_certificate(self):
         conf = (HERE / "nginx.conf").read_text()
-        for required in ("proxy_buffering off", "proxy_cache off", "proxy_set_header Upgrade $http_upgrade", "proxy_set_header Connection $openwebui_connection_upgrade", "proxy_set_header Authorization $http_authorization", "proxy_read_timeout 3700s", "127.0.0.1:4880", "/etc/letsencrypt/live/openwebui-selfhost/", "/.well-known/acme-challenge/"):
+        for required in ("proxy_buffering off", "proxy_cache off", "proxy_set_header Upgrade $http_upgrade", "proxy_set_header Connection $openwebui_connection_upgrade", "proxy_set_header Authorization $http_authorization", "proxy_read_timeout 3700s", "127.0.0.1:4880", "/etc/letsencrypt/live/openwebui-anywhere/", "/.well-known/acme-challenge/"):
             self.assertIn(required, conf)
 
     def test_private_files_reject_symlinks_and_public_permissions(self):
@@ -218,8 +218,8 @@ class DeploymentContracts(unittest.TestCase):
                 conf = (HERE / 'nginx.conf').read_text()
                 conf = conf.replace('    listen 80;', '    listen unix:' + str(root / 'http.sock') + ';')
                 conf = conf.replace('    listen 443 ssl;', f'    listen 127.0.0.1:{https_port} ssl;')
-                conf = conf.replace('/etc/letsencrypt/live/openwebui-selfhost/fullchain.pem', str(cert))
-                conf = conf.replace('/etc/letsencrypt/live/openwebui-selfhost/privkey.pem', str(key))
+                conf = conf.replace('/etc/letsencrypt/live/openwebui-anywhere/fullchain.pem', str(cert))
+                conf = conf.replace('/etc/letsencrypt/live/openwebui-anywhere/privkey.pem', str(key))
                 conf = conf.replace('127.0.0.1:4880', f'127.0.0.1:{upstream.server_port}')
                 config = root / 'nginx.conf'
                 config.write_text(f'worker_processes 1;\npid "{root / "nginx.pid"}";\nerror_log stderr error;\nevents {{ worker_connections 64; }}\nhttp {{ access_log off;\n{conf}\n}}\n')
@@ -476,7 +476,7 @@ class HostContracts(unittest.TestCase):
             root = Path(directory)
             base = root / 'service'
             base.mkdir(mode=0o700)
-            (base / 'deployment-owner').write_text('openwebui-anywhere-20261028\n')
+            (base / 'deployment-owner').write_text('openwebui-anywhere-1\n')
             client = root / 'client.json'
             client.write_text(json.dumps({'token': 'private-owner-token'}))
             client.chmod(0o600)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit preparation and dedicated ingress on the authorized your server host."""
+"""Explicit preparation and dedicated ingress on an authorized self-hosted Linux box."""
 import argparse
 import hashlib
 import json
@@ -16,13 +16,15 @@ import sys
 import uuid
 
 BASE = Path('/opt/openwebui')
-HOSTNAME = 'openwebui.example.com'
+HOSTNAME = os.environ.get('OPENWEBUI_PUBLIC_ORIGIN', 'https://openwebui.example.com')
 SOURCE = Path(__file__).resolve().parent
-DEPLOYMENT_OWNER = 'openwebui-anywhere-20261028'
-NGINX_AVAILABLE = Path('/etc/nginx/sites-available/openwebui-selfhost')
-NGINX_ENABLED = Path('/etc/nginx/sites-enabled/openwebui-selfhost')
-CERTIFICATE = Path('/etc/letsencrypt/live/openwebui-selfhost/fullchain.pem')
-RENEW_HOOK = Path('/etc/letsencrypt/renewal-hooks/deploy/openwebui-selfhost')
+DEPLOYMENT_OWNER = os.environ.get('OPENWEBUI_DEPLOYMENT_MARKER', 'openwebui-anywhere-1')
+SITE = os.environ.get('OPENWEBUI_NGINX_SITE', 'openwebui-anywhere')
+NGINX_AVAILABLE = Path('/etc/nginx/sites-available') / SITE
+NGINX_ENABLED = Path('/etc/nginx/sites-enabled') / SITE
+CERTIFICATE = Path(f'/etc/letsencrypt/live/{SITE}/fullchain.pem')
+RENEW_HOOK = Path(f'/etc/letsencrypt/renewal-hooks/deploy/{SITE}')
+EXPECTED_PUBLIC_IP = os.environ.get('OPENWEBUI_EXPECTED_IP', '')
 
 
 def private_read(path):
@@ -87,10 +89,11 @@ def owned_base():
 
 def preflight():
     if platform.system() != 'Linux' or platform.machine() != 'x86_64' or os.geteuid() != 0:
-        raise ValueError('Target must be authorized root Linux x86_64 your server')
-    addresses = command(['ip', '-j', 'address', 'show'], capture_output=True, text=True)
-    if not any(entry.get('local') == '203.0.113.10' for iface in json.loads(addresses.stdout) for entry in iface.get('addr_info', [])):
-        raise ValueError('Host identity does not match 203.0.113.10')
+        raise ValueError('Target must be an authorized root Linux x86_64 host')
+    if EXPECTED_PUBLIC_IP:
+        addresses = command(['ip', '-j', 'address', 'show'], capture_output=True, text=True)
+        if not any(entry.get('local') == EXPECTED_PUBLIC_IP for iface in json.loads(addresses.stdout) for entry in iface.get('addr_info', [])):
+            raise ValueError('Host identity does not match ' + EXPECTED_PUBLIC_IP)
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 4880))
     if shutil.disk_usage('/opt').free < 12 * 1024**3:
@@ -222,7 +225,7 @@ def ingress(args):
         raise ValueError('Dedicated enabled site points elsewhere')
     if enabled.exists() and not enabled.is_symlink():
         raise ValueError('Dedicated enabled site is not a symlink')
-    hook = '#!/bin/sh\nset -eu\nif [ "${RENEWED_LINEAGE:-}" = "/etc/letsencrypt/live/openwebui-selfhost" ]; then\n    /usr/sbin/nginx -t\n    /bin/systemctl reload nginx\nfi\n'
+    hook = '#!/bin/sh\nset -eu\nif [ "${RENEWED_LINEAGE:-}" = "/etc/letsencrypt/live/' + SITE + '" ]; then\n    /usr/sbin/nginx -t\n    /bin/systemctl reload nginx\nfi\n'
     if RENEW_HOOK.is_symlink() or (RENEW_HOOK.exists() and RENEW_HOOK.read_text() != hook):
         raise ValueError('Dedicated certificate renewal hook differs')
     previous = available.read_bytes() if available.exists() else None
@@ -236,7 +239,7 @@ def ingress(args):
         command(['systemctl', 'reload', 'nginx'])
         if not CERTIFICATE.exists():
             email = ['--email', args.acme_email] if args.acme_email else ['--register-unsafely-without-email']
-            command(['certbot', 'certonly', '--webroot', '-w', '/var/www/certbot', '--cert-name', 'openwebui-selfhost', '-d', HOSTNAME, '--non-interactive', '--agree-tos', *email])
+            command(['certbot', 'certonly', '--webroot', '-w', '/var/www/certbot', '--cert-name', SITE, '-d', HOSTNAME, '--non-interactive', '--agree-tos', *email])
         available.write_text(full)
         command(['nginx', '-t'])
         command(['systemctl', 'reload', 'nginx'])

@@ -10,7 +10,7 @@ root=pathlib.Path('/opt/openwebui/private')
 cipher=base64.b64decode('${encrypted.toString('base64')}')
 result=subprocess.run(['age','-d','-i',str(root/'transport.agekey')],input=cipher,capture_output=True,check=True)
 value=json.loads(result.stdout)
-assert value['baseUrl']=='https://anywhere.example.com' and isinstance(value['token'],str)
+assert value['baseUrl']==(process.env.ANYWHERE_PUBLIC_ORIGIN ?? 'https://anywhere.example.com') and isinstance(value['token'],str)
 path=root/'owner-client.json'
 if path.exists():
  assert path.read_bytes()==result.stdout,'Different existing grant; inspect before overwriting'

@@ -1,10 +1,10 @@
 # Anywhere
 
-Shared conversation and recall across native agents, web, iOS, Telegram and WeChat, with one cloud core. The deployed core/web is https://anywhere.example.com on the selected your server server; it runs independently of the Mac. Hosted Pi uses the configured Magpie provider. Native agents keep their own harness/session/files; Anywhere ingests every central gateway session into its own thread rather than uploading the same transcript from every machine. Read [how Anywhere shares context across every agent through Magpie](docs/magpie-context-sharing.md).
+Shared conversation and recall across native agents, web, iOS, Telegram and WeChat, with one core you self-host. Anywhere runs on your own server; no hosted account and no vendor cloud is required. Hosted Pi uses your configured Magpie provider. Native agents keep their own harness/session/files; Anywhere ingests every central gateway session into its own thread rather than uploading the same transcript from every machine. Read [how Anywhere shares context across every agent through Magpie](docs/magpie-context-sharing.md).
 
 ## Open WebUI
 
-The deployed Open WebUI client is https://openwebui.example.com, with **Anywhere / Discuss** and **Anywhere / Work** connected to this core. Text, hosted execution, retained cross-chat memory, cancellation, restart persistence and isolated backup restore passed. Bundled Whisper transcription passed; full microphone/call playback remains a separate browser acceptance boundary. See [access and verification](docs/openwebui.md) and [deployment operations](deploy/openwebui/README.md). The client remains the official Open WebUI PWA for iOS, Mac and web.
+Official Open WebUI connects to your core through the **Anywhere / Discuss** and **Anywhere / Work** Function. See [connect Open WebUI](docs/openwebui.md) and [deployment operations](deploy/openwebui/README.md). The client remains the official Open WebUI PWA for iOS, Mac and web.
 
 ## Run locally
 
@@ -61,7 +61,7 @@ Verification creates isolated local databases, uses controlled protocol servers 
 
 ## Current operational boundaries
 
-- Magpie's existing recorder is opt-in, rolling and truncated. The reader cannot recover absent/expired content; verify deployed archive settings and long-term retention before claiming complete history. The deployed your server core now imports through the official Magpie transcript API and retains searchable evidence locally in its dedicated database. Cloud chat-to-archive-to-semantic recall passed; the earlier local archive-disable record is historical.
+- Magpie's existing recorder is opt-in, rolling and truncated. The reader cannot recover absent/expired content; verify your deployed archive settings and long-term retention before claiming complete history. Anywhere imports through the official Magpie transcript API and retains searchable evidence locally in its dedicated database.
 - Gemma requires real embeddings and same-origin tokenization for the configured model. Hash-verified EmbeddingGemma Q8_0, actual bilingual samples and semantic recall passed. Long records use independent complete-source chunks sized by the real tokenizer and physical512-token runner limit, with versioned metadata, per-record failure backoff and scoped coverage/rebuild endpoints. Broad quality and cloud performance still need evaluation.
 - Native work delegates a prompt with scoped bounded attachment evidence. A separate live Herdr terminal now provides ANSI observation and explicit keyboard control through authenticated outbound connectors, xterm web rendering and native SwiftTerm. Actual cloud observe/control/release passed on a disposable session; real machine targets still need explicit enrollment and a running connector. See docs/terminal.md.
 - Private files retain originals and history/download cards. Strict text/JSON, configured embedded PDF text and English/Chinese screenshot OCR work. Short audio uses a bounded local transcription adapter. A complete SHA256-verified copy of the existing multilingual Whisper small model passed actual English speech extraction on both Mac and cloud; the original incomplete Mac file remains untouched. Cloud PDF extraction and bilingual screenshot OCR also passed over HTTPS. Scanned PDFs and image description remain outside the accepted extraction scope.

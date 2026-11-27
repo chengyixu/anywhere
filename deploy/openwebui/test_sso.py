@@ -108,7 +108,7 @@ class SSOContracts(unittest.TestCase):
         base.mkdir(mode=0o700)
         for name in ('private', 'data', 'data/anywhere', 'backups', 'releases', 'releases/original'):
             (base / name).mkdir(mode=0o700, parents=True)
-        (base / 'deployment-owner').write_text('openwebui-anywhere-20261028\n')
+        (base / 'deployment-owner').write_text('openwebui-anywhere-1\n')
         release = base / 'releases/original'
         for name in ('compose.yaml', 'nginx.conf', 'host.py', 'provision.py', 'operations.py'):
             shutil.copyfile(HERE / name, release / name)
